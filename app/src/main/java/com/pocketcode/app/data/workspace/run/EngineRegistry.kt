@@ -90,7 +90,6 @@ object LanguageMapping {
         "sqlite" to EngineId.SQL,
         "lua" to EngineId.LUA,
         "java" to EngineId.JAVA,
-        "kt" to EngineId.JAVA, // Kotlin compiled to Java bytecode (JavaEngine)
         "c" to EngineId.C,
         "cpp" to EngineId.CPP,
         "cc" to EngineId.CPP,

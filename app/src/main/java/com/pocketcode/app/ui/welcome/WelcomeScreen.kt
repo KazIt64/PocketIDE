@@ -107,7 +107,7 @@ fun WelcomeScreen(
 
             Spacer(Modifier.size(14.dp))
             Text(
-                text = "Welcome to Pocket Code",
+                text = "Welcome to PocketIDE",
                 color = colors.fg,
                 style = MaterialTheme.typography.titleLarge,
             )

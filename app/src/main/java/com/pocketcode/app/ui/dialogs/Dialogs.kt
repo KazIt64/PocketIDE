@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -21,7 +22,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -83,6 +86,7 @@ fun OverlayFrame(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding()
                 .padding(horizontal = 12.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -149,9 +153,28 @@ fun InputOverlay(vm: MainViewModel, overlay: Overlay.Input) {
 
     OverlayFrame(title = overlay.title, onClose = { vm.closeOverlay() }, maxWidth = 460.dp) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            PocketTextField(
+                value = value,
+                onValueChange = { value = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = placeholder,
+                isError = showError,
+                focusRequester = focus,
+                onEnter = { submit() },
+            )
+            if (showError) {
+                Text(
+                    text = "Names can't contain / or \\ and can't be . or ..",
+                    color = colors.danger,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             if (overlay.hint.isNotEmpty()) {
                 Text(
                     text = overlay.hint,
@@ -172,22 +195,7 @@ fun InputOverlay(vm: MainViewModel, overlay: Overlay.Input) {
                     templates = Templates.ALL,
                     selectedId = state.newProjectTemplateId,
                     onSelect = { vm.setNewProjectTemplateId(it) },
-                )
-            }
-            PocketTextField(
-                value = value,
-                onValueChange = { value = it },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = placeholder,
-                isError = showError,
-                focusRequester = focus,
-                onEnter = { submit() },
-            )
-            if (showError) {
-                Text(
-                    text = "Names can't contain / or \\ and can't be . or ..",
-                    color = colors.danger,
-                    style = MaterialTheme.typography.bodySmall,
+                    maxHeight = 200.dp,
                 )
             }
             Row(
@@ -405,12 +413,13 @@ fun TemplateCards(
     templates: List<com.pocketcode.app.data.projects.ProjectTemplate>,
     selectedId: String,
     onSelect: (String) -> Unit,
+    maxHeight: Dp = 440.dp,
 ) {
     val colors = LocalPocketColors.current
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 440.dp),
+            .heightIn(max = maxHeight),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(

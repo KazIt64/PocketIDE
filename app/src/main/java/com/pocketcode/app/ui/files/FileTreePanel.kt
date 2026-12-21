@@ -49,12 +49,21 @@ import com.pocketcode.app.ui.theme.PocketMenuItem
 
 internal data class TreeRow(val file: ProjectFile, val depth: Int, val isDir: Boolean)
 
+private fun isHiddenPath(path: String): Boolean =
+    path.split('/').any { it.startsWith(".") }
+
 /** Builds the flattened, expanded tree from the mirror listing. */
-internal fun buildVisibleTreeRows(files: List<ProjectFile>, expanded: Set<String>): List<TreeRow> {
+internal fun buildVisibleTreeRows(
+    files: List<ProjectFile>,
+    expanded: Set<String>,
+    showHidden: Boolean = false,
+): List<TreeRow> {
     if (files.isEmpty()) return emptyList()
     val entries = LinkedHashMap<String, ProjectFile>()
     for (f in files) {
-        if (f.path.isNotEmpty()) entries[f.path] = f
+        if (f.path.isEmpty()) continue
+        if (!showHidden && isHiddenPath(f.path)) continue
+        entries[f.path] = f
     }
     // Synthesize missing directory entries (some SAF providers omit empty dirs).
     val snapshot = entries.values.toList()
@@ -96,8 +105,8 @@ internal fun buildVisibleTreeRows(files: List<ProjectFile>, expanded: Set<String
 @Composable
 fun FileTreePanel(vm: MainViewModel, state: MainUiState) {
     val colors = LocalPocketColors.current
-    val rows = remember(state.files, state.expandedDirs) {
-        buildVisibleTreeRows(state.files, state.expandedDirs)
+    val rows = remember(state.files, state.expandedDirs, state.settings.showHidden) {
+        buildVisibleTreeRows(state.files, state.expandedDirs, state.settings.showHidden)
     }
     var menuFor by remember { mutableStateOf<String?>(null) }
 
@@ -119,14 +128,14 @@ fun FileTreePanel(vm: MainViewModel, state: MainUiState) {
             PocketIconButton(
                 icon = PocketIcons.FilePlus,
                 contentDescription = "New file",
-                onClick = { vm.openNewFileDialog("") },
+                onClick = { vm.openNewFileDialog(state.selectedDir) },
                 size = 40.dp,
                 iconSize = 19.dp,
             )
             PocketIconButton(
                 icon = PocketIcons.FolderPlus,
                 contentDescription = "New folder",
-                onClick = { vm.openNewFolderDialog("") },
+                onClick = { vm.openNewFolderDialog(state.selectedDir) },
                 size = 40.dp,
                 iconSize = 19.dp,
             )
@@ -175,8 +184,8 @@ fun FileTreePanel(vm: MainViewModel, state: MainUiState) {
                 )
                 Spacer(Modifier.size(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PocketButton("New file", { vm.openNewFileDialog("") }, primary = true, height = 42.dp)
-                    PocketButton("New folder", { vm.openNewFolderDialog("") }, height = 42.dp)
+                    PocketButton("New file", { vm.openNewFileDialog(state.selectedDir) }, primary = true, height = 42.dp)
+                    PocketButton("New folder", { vm.openNewFolderDialog(state.selectedDir) }, height = 42.dp)
                 }
             }
         } else {
@@ -220,7 +229,12 @@ private fun TreeRowItem(
             .heightIn(min = 44.dp)
             .background(rowBackground)
             .clickable {
-                if (isDir) vm.toggleDir(file.path) else vm.openFile(file.path)
+                if (isDir) {
+                    vm.selectDirectory(file.path)
+                    vm.toggleDir(file.path)
+                } else {
+                    vm.openFile(file.path)
+                }
             }
             .padding(start = (6 + row.depth * 14).dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,

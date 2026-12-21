@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
                 KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON or KeyEvent.META_SHIFT_RIGHT_ON or
                 KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON or KeyEvent.META_ALT_RIGHT_ON or
                 KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON or KeyEvent.META_META_RIGHT_ON
-            if ((meta and modifiers) == 0 && viewModel.acceptSuggestion()) return true
+            if ((meta and modifiers) == 0 && viewModel.handleTab()) return true
         }
         val combo = ShortcutDispatcher.match(event.keyCode, event.metaState, event.action, event.repeatCount)
         if (combo != null && viewModel.dispatchShortcut(combo.keyCode, combo.ctrl, combo.shift, combo.alt)) {

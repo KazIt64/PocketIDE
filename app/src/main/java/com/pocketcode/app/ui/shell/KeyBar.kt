@@ -48,14 +48,16 @@ fun PocketKeyBarColumn(vm: MainViewModel, state: MainUiState, imeVisible: Boolea
     val tab = state.activeTab ?: return
     val suggestion = state.suggestion?.takeIf { it.path == tab.path }
     val keys = KeyBarConfig.visibleKeys(state.settings.keyBarByLanguage, tab.kind)
-    if (suggestion == null && keys.isEmpty()) return
 
+    // Keep the IME inset applied even when there are no keys to show so the
+    // editor above shrinks instead of hiding behind the keyboard.
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.pn)
             .then(if (imeVisible) Modifier.imePadding() else Modifier),
     ) {
+        if (suggestion == null && keys.isEmpty()) return@Column
         HorizontalDividerLine()
         if (suggestion != null) {
             SuggestionChip(suggestionPreview = suggestion.preview, onAccept = { vm.acceptSuggestion() })
@@ -75,8 +77,8 @@ fun PocketKeyBarColumn(vm: MainViewModel, state: MainUiState, imeVisible: Boolea
                     val shape = RoundedCornerShape(4.dp)
                     Box(
                         modifier = Modifier
-                            .heightIn(min = 40.dp)
-                            .widthIn(min = 40.dp)
+                            .heightIn(min = 48.dp)
+                            .widthIn(min = 48.dp)
                             .clip(shape)
                             .background(colors.bg)
                             .border(1.dp, colors.ln, shape)

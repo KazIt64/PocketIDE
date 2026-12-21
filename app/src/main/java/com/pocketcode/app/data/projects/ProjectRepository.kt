@@ -105,21 +105,26 @@ class ProjectRepository(
             if (!mirror.exists()) mirror.mkdirs()
 
             val nodes = ArrayList<RemoteNode>()
+            // Walk must be complete before the mirror is pruned: a partial walk
+            // (provider error / depth limit) would otherwise delete local files.
             walkRemote(root, "", nodes)
             val remoteFiles = nodes.filter { !it.isDir }
             val remoteFilePaths = remoteFiles.map { it.path }.toSet()
             val remoteDirPaths = nodes.filter { it.isDir }.map { it.path }.toSet()
 
-            // Remove mirror files that no longer exist remotely (external deletes while app closed).
-            mirror.walkTopDown().filter { it.isFile }.forEach { f ->
-                val rel = f.relativeTo(mirror).path.replace(File.separatorChar, '/')
-                if (rel !in remoteFilePaths) f.delete()
-            }
+            // Copy/overwrite all remote files first. Any failure aborts the open
+            // and leaves the previous mirror + snapshot untouched (no pruning).
             nodes.filter { it.isDir }.forEach { File(mirror, it.path).mkdirs() }
             for (node in remoteFiles) {
                 val target = mirrorFile(projectId, node.path)
                 target.parentFile?.mkdirs()
                 copyRemoteToFile(node.doc.uri, target)
+            }
+            // Only after every remote file was copied successfully prune mirror
+            // entries that no longer exist remotely (external deletes while closed).
+            mirror.walkTopDown().filter { it.isFile }.forEach { f ->
+                val rel = f.relativeTo(mirror).path.replace(File.separatorChar, '/')
+                if (rel !in remoteFilePaths) f.delete()
             }
             // Prune empty mirror dirs that are not remote dirs anymore.
             mirror.walkBottomUp().filter { it.isDirectory && it != mirror }.forEach { d ->
@@ -140,30 +145,46 @@ class ProjectRepository(
     }
 
     private fun copyRemoteToFile(uri: Uri, target: File) {
-        try {
-            val input = context.contentResolver.openInputStream(uri) ?: return
-            input.use { stream ->
-                val temp = File(target.parentFile, target.name + ".tmp-" + System.nanoTime())
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IOException("Provider returned no stream for ${target.name}")
+        input.use { stream ->
+            val temp = File(target.parentFile, target.name + ".tmp-" + System.nanoTime())
+            try {
                 FileOutputStream(temp).use { out -> stream.copyTo(out) }
+                if (temp.renameTo(target)) return
+                // Some providers/filesystems refuse rename-over-existing; fall back
+                // to delete + rename and only report success if the target exists.
+                target.delete()
                 if (!temp.renameTo(target)) {
-                    target.delete()
-                    temp.renameTo(target)
+                    // Last resort: rewrite target directly from temp.
+                    temp.inputStream().use { src -> FileOutputStream(target).use { src.copyTo(it) } }
                 }
+            } finally {
+                if (temp.exists()) temp.delete()
             }
-        } catch (_: Exception) {
-            // Leave the previous mirror copy in place if the provider cannot stream this file.
         }
     }
 
+    /**
+     * Walks the SAF tree depth-first. Throws [IOException] when the tree cannot
+     * be listed completely (depth limit, listFiles failure, unreadable entry)
+     * so callers never prune the mirror from a partial listing.
+     */
     private fun walkRemote(dir: DocumentFile, base: String, out: MutableList<RemoteNode>, depth: Int = 0) {
-        if (depth > 40) return
+        if (depth > MAX_WALK_DEPTH) {
+            throw IOException("Folder nesting is too deep (> $MAX_WALK_DEPTH levels)")
+        }
         val children = try {
             dir.listFiles()
-        } catch (_: Exception) {
-            emptyArray()
+        } catch (e: Exception) {
+            throw IOException("Could not list folder '${base.ifEmpty { "/" }}': ${e.message}", e)
         }
         for (child in children) {
-            val rawName = child.name ?: continue
+            val rawName = try {
+                child.name
+            } catch (e: Exception) {
+                throw IOException("Could not read an entry name in '${base.ifEmpty { "/" }}'", e)
+            } ?: throw IOException("Provider returned an unnamed entry in '${base.ifEmpty { "/" }}'")
             val name = sanitizeName(rawName)
             val path = if (base.isEmpty()) name else "$base/$name"
             try {
@@ -173,8 +194,10 @@ class ProjectRepository(
                 } else if (child.isFile) {
                     out.add(RemoteNode(path, name, false, child.length(), child.lastModified(), child))
                 }
-            } catch (_: Exception) {
-                // Skip entries the provider refuses to describe.
+            } catch (e: IOException) {
+                throw e
+            } catch (e: Exception) {
+                throw IOException("Could not read '$path': ${e.message}", e)
             }
         }
     }
@@ -391,7 +414,7 @@ class ProjectRepository(
         }
     }
 
-    /** SAF listing used by sync polling. Returns null when provider is unreachable. */
+    /** SAF listing used by sync polling. Returns null when provider is unreachable/incomplete. */
     suspend fun listRemote(treeUri: String): List<FileMeta>? = withContext(io) {
         val root = rootDoc(treeUri) ?: return@withContext null
         try {
@@ -578,22 +601,71 @@ class ProjectRepository(
         }
     }
 
-    suspend fun rebuildSnapshot(projectId: String, treeUri: String): ProjectSnapshot = withContext(io) {
+    /**
+     * Creates a new project folder [projectName] inside the SAF tree [treeUri],
+     * writes every template [files] entry both remotely and to the mirror, then
+     * rebuilds the base snapshot. Returns null on success or an error message.
+     */
+    suspend fun createProjectInTree(
+        projectId: String,
+        treeUri: String,
+        projectName: String,
+        files: Map<String, String>,
+    ): String? = withContext(io) {
+        try {
+            val root = rootDoc(treeUri) ?: return@withContext "Folder is not accessible"
+            val name = sanitizeName(projectName)
+            if (name.isEmpty() || name == "." || name == "..") return@withContext "Enter a project name"
+            val existing = try {
+                root.findFile(name)
+            } catch (e: Exception) {
+                return@withContext "Could not read folder: ${e.message}"
+            }
+            if (existing != null) return@withContext "\"$name\" already exists"
+            val folder = try {
+                root.createDirectory(name)
+            } catch (e: Exception) {
+                null
+            } ?: return@withContext "Could not create folder \"$name\""
+            val prefix = sanitizeName(folder.name ?: name)
+            // Shallow paths first so parent directories exist before children.
+            val sorted = files.entries.sortedBy { it.key.count { c -> c == '/' } }
+            for ((rel, content) in sorted) {
+                val fullPath = "$prefix/$rel"
+                val bytes = content.toByteArray(Charsets.UTF_8)
+                val doc = findOrCreateRemoteFile(root, fullPath)
+                    ?: return@withContext "Could not create $rel"
+                if (!writeRemoteBytes(doc.uri, bytes)) {
+                    return@withContext "Could not write $rel"
+                }
+                val mirror = mirrorFile(projectId, fullPath)
+                if (!writeAtomic(mirror, bytes)) {
+                    return@withContext "Could not write local copy of $rel"
+                }
+            }
+            rebuildSnapshotInternal(projectId, treeUri)
+            null
+        } catch (e: Exception) {
+            e.message ?: "Could not create project"
+        }
+    }
+
+    suspend fun rebuildSnapshot(projectId: String, treeUri: String): ProjectSnapshot? = withContext(io) {
         rebuildSnapshotInternal(projectId, treeUri)
     }
 
-    private fun rebuildSnapshotInternal(projectId: String, treeUri: String): ProjectSnapshot {
-        val root = rootDoc(treeUri)
-        val snapshot = if (root == null) {
-            ProjectSnapshot()
-        } else {
-            val files = try {
-                listRemoteNodesLocked(root).filter { !it.isDir }
-            } catch (_: Exception) {
-                emptyList()
-            }
-            buildSnapshot(projectId, files)
+    /**
+     * Rebuilds the snapshot from a full remote walk. Returns null and leaves the
+     * previous snapshot intact when the tree cannot be listed completely.
+     */
+    private fun rebuildSnapshotInternal(projectId: String, treeUri: String): ProjectSnapshot? {
+        val root = rootDoc(treeUri) ?: return null
+        val files = try {
+            listRemoteNodesLocked(root).filter { !it.isDir }
+        } catch (_: Exception) {
+            return null
         }
+        val snapshot = buildSnapshot(projectId, files)
         saveSnapshotInternal(projectId, snapshot)
         return snapshot
     }
@@ -677,6 +749,7 @@ class ProjectRepository(
 
     companion object {
         const val MAX_EDITABLE_BYTES: Long = 5L * 1024 * 1024
+        const val MAX_WALK_DEPTH: Int = 40
 
         fun sha256Hex(bytes: ByteArray): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)

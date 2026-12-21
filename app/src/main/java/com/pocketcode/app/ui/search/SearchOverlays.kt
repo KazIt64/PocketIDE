@@ -41,11 +41,13 @@ import com.pocketcode.app.ui.theme.PocketIcons
 import com.pocketcode.app.ui.theme.PocketTextField
 
 @Composable
-fun QuickOpenOverlay(vm: MainViewModel) {
+fun QuickOpenOverlay(vm: MainViewModel, state: MainUiState) {
     val colors = LocalPocketColors.current
     var query by remember { mutableStateOf("") }
     val focus = rememberAutoFocus()
-    val files = remember { vm.quickOpenItems() }
+    val files = remember(state.files) {
+        state.files.filter { it.size != -1L }.sortedBy { it.path.lowercase() }
+    }
     val filtered = remember(query, files) {
         if (query.isBlank()) {
             files.take(80)
@@ -135,21 +137,27 @@ fun SearchEverywhereOverlay(vm: MainViewModel, state: MainUiState) {
     val colors = LocalPocketColors.current
     var query by remember { mutableStateOf("") }
     val focus = rememberAutoFocus()
-    val commands = vm.paletteCommands()
-    val files = remember(state.project?.projectId) { vm.quickOpenItems() }
-
-    val filteredCommands = commands.filter { cmd ->
-        query.isBlank() ||
-            cmd.title.contains(query, ignoreCase = true) ||
-            cmd.subtitle.contains(query, ignoreCase = true) ||
-            cmd.id.contains(query, ignoreCase = true)
+    val commands = remember(state.project?.projectId, state.activePath != null) { vm.paletteCommands() }
+    val files = remember(state.files) {
+        state.files.filter { it.size != -1L }.sortedBy { it.path.lowercase() }
     }
-    val filteredFiles = if (query.isBlank()) {
-        emptyList()
-    } else {
-        files.filter { fuzzyMatch(query, it.path) }
-            .sortedWith(compareBy<ProjectFile> { !it.name.startsWith(query.trim(), ignoreCase = true) }.thenBy { it.path.lowercase() })
-            .take(40)
+
+    val filteredCommands = remember(query, commands) {
+        commands.filter { cmd ->
+            query.isBlank() ||
+                cmd.title.contains(query, ignoreCase = true) ||
+                cmd.subtitle.contains(query, ignoreCase = true) ||
+                cmd.id.contains(query, ignoreCase = true)
+        }
+    }
+    val filteredFiles = remember(query, files) {
+        if (query.isBlank()) {
+            emptyList()
+        } else {
+            files.filter { fuzzyMatch(query, it.path) }
+                .sortedWith(compareBy<ProjectFile> { !it.name.startsWith(query.trim(), ignoreCase = true) }.thenBy { it.path.lowercase() })
+                .take(40)
+        }
     }
     val runFirst = {
         if (query.isNotBlank()) {

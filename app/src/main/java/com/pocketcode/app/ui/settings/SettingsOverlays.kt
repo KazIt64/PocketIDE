@@ -78,23 +78,26 @@ private val HARDWARE_SHORTCUTS = listOf(
 fun ShortcutsOverlay(vm: MainViewModel, state: MainUiState) {
     val colors = LocalPocketColors.current
     var query by remember { mutableStateOf("") }
-    val focus = rememberAutoFocus()
     val kind = state.activeTab?.kind
-    val snippets = remember(state.activeTab?.path) { vm.snippetsForActiveKind() }
+    val snippets = remember(state.activeTab?.path, kind) { vm.snippetsForActiveKind() }
 
-    val hardware = if (query.isBlank()) {
-        HARDWARE_SHORTCUTS
-    } else {
-        HARDWARE_SHORTCUTS.filter {
-            it.keys.contains(query, ignoreCase = true) || it.action.contains(query, ignoreCase = true)
+    val hardware = remember(query) {
+        if (query.isBlank()) {
+            HARDWARE_SHORTCUTS
+        } else {
+            HARDWARE_SHORTCUTS.filter {
+                it.keys.contains(query, ignoreCase = true) || it.action.contains(query, ignoreCase = true)
+            }
         }
     }
-    val filteredSnippets = if (query.isBlank()) {
-        snippets
-    } else {
-        snippets.filter { (prefix, template) ->
-            prefix.contains(query, ignoreCase = true) ||
-                template.replace('\u00A6', ' ').contains(query, ignoreCase = true)
+    val filteredSnippets = remember(query, snippets) {
+        if (query.isBlank()) {
+            snippets
+        } else {
+            snippets.filter { (prefix, template) ->
+                prefix.contains(query, ignoreCase = true) ||
+                    template.replace('\u00A6', ' ').contains(query, ignoreCase = true)
+            }
         }
     }
 
@@ -107,7 +110,6 @@ fun ShortcutsOverlay(vm: MainViewModel, state: MainUiState) {
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = "Filter shortcuts and snippets…",
                     leadingIcon = PocketIcons.Search,
-                    focusRequester = focus,
                 )
             }
             LazyColumn(
@@ -361,7 +363,7 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                 title = "Open HTML in browser",
                 checked = s.openInBrowser,
                 onCheckedChange = { vm.setOpenInBrowser(it) },
-                subtitle = "Prefer the external browser for previews (Live Preview arrives in Phase 4)",
+                subtitle = "Open HTML files in your external browser",
             )
 
             PocketSectionLabel("Files")
@@ -429,13 +431,13 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
-                    text = "Pocket Code 1.4.0 (18)",
+                    text = "PocketIDE 1.4.0 (18)",
                     color = colors.fg,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                 )
                 Text(
-                    text = "Native Kotlin + Jetpack Compose build · Phase 1 foundation",
+                    text = "Native Kotlin + Jetpack Compose for Android",
                     color = colors.dm,
                     style = MaterialTheme.typography.bodySmall,
                 )

@@ -2,8 +2,9 @@ package com.pocketcode.app.ui.panels
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,8 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,6 +89,15 @@ fun WideTool.toPanel(): Panel = when (this) {
     WideTool.STRUCTURE -> Panel.STRUCTURE
     WideTool.OUTPUT -> Panel.OUTPUT
     WideTool.PROBLEMS -> Panel.PROBLEMS
+}
+
+fun Panel.toWideTool(): WideTool = when (this) {
+    Panel.FILES -> WideTool.PROJECT
+    Panel.RECENT -> WideTool.RECENT
+    Panel.SEARCH -> WideTool.SEARCH
+    Panel.STRUCTURE -> WideTool.STRUCTURE
+    Panel.OUTPUT -> WideTool.OUTPUT
+    Panel.PROBLEMS -> WideTool.PROBLEMS
 }
 
 /** Content shared by the compact bottom sheets, the compact drawer and the wide sidebar. */
@@ -489,7 +501,7 @@ fun ProblemsPanel(vm: MainViewModel, state: MainUiState) {
         HorizontalDividerLine()
         if (problems.isNotEmpty()) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().weight(1f),
+                modifier = Modifier.fillMaxWidth().weight(1f),
                 contentPadding = PaddingValues(bottom = 12.dp),
             ) {
                 itemsIndexed(items = problems, key = { index, _ -> index }) { _, d ->
@@ -569,7 +581,7 @@ fun StructurePanel(vm: MainViewModel, state: MainUiState) {
         HorizontalDividerLine()
         if (symbols.isNotEmpty()) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().weight(1f),
+                modifier = Modifier.fillMaxWidth().weight(1f),
                 contentPadding = PaddingValues(bottom = 12.dp),
             ) {
                 itemsIndexed(items = symbols, key = { index, _ -> index }) { _, s ->
@@ -635,11 +647,19 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
     val session = state.runSession
     val output = state.runOutput
     val terminals = state.terminalSessions
-    val activeTerminal = state.activeTerminalId
-        ?.let { vm.terminalEngine.getSession(it) }
+    val activeTerminalId = state.activeTerminalId
+        ?.takeIf { id -> terminals.any { it.id == id } }
+        ?: terminals.lastOrNull()?.id
+    val activeTerminal = activeTerminalId?.let { id -> terminals.firstOrNull { it.id == id } }
+    val activeOutput = activeTerminalId?.let { state.terminalOutput[it] }.orEmpty()
+    val activeRunning = activeTerminalId?.let { state.terminalRunning[it] } ?: activeTerminal?.isRunning ?: false
 
     val availableEngines = vm.availableEngines
-    val canRun = availableEngines.any { it.isAvailable } && state.activeTab != null
+    val tab = state.activeTab
+    val canRun = tab != null && !tab.readOnly && vm.canRunFile(tab.path)
+    val running = session?.state == RunSessionState.RUNNING
+    var stdinText by remember { mutableStateOf("") }
+    var terminalInput by remember(activeTerminalId) { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize()) {
         Column(
@@ -672,52 +692,71 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     for (engine in availableEngines) {
-                        val isEngineForActive = state.activeTab?.let { p ->
-                            engine.extensions.any { ext -> p.path.endsWith(".$ext") }
-                        } ?: false
-                        PocketToggleChip(
+                        val isEngineForActive = tab != null &&
+                            engine.extensions.any { ext -> tab.path.endsWith(".$ext", ignoreCase = true) }
+                        EngineBadge(
                             label = engine.id.displayName.uppercase(),
                             selected = isEngineForActive,
-                            onClick = { },
-                            modifier = Modifier.widthIn(min = 56.dp),
-                        )
-                    }
-                }
-            }
-            if (state.activeTab == null) {
-                HintText("Open a file to run it.")
-            } else if (!canRun) {
-                HintText("No run engine available for this file type.", isError = true)
-            } else if (session == null) {
-                HintText("Tap Run to execute the active file.")
-            }
-        }
-        HorizontalDividerLine()
-        Box(Modifier.fillMaxSize().weight(1f)) {
-            if (output.isEmpty() && terminals.isEmpty()) {
-                HintText("No output yet.")
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    contentPadding = PaddingValues(bottom = 12.dp),
-                ) {
-                    itemsIndexed(items = output, key = { index, _ -> index }) { _, line ->
-                        RunLineRow(line, colors = colors)
-                    }
-                    itemsIndexed(items = terminals, key = { index, _ -> index }) { index, t ->
-                        TerminalSessionRow(
-                            session = t,
-                            onActivate = { vm.setActiveTerminal(t.id) },
-                            onSendInput = { vm.sendTerminalInput(t.id, it) },
-                            onClose = { vm.removeTerminalSession(t.id) },
                             colors = colors,
                         )
                     }
                 }
             }
-            val running = session?.state == RunSessionState.RUNNING
+            when {
+                tab == null -> HintText("Open a file to run it.")
+                tab.readOnly -> HintText("This file is read-only.", isError = true)
+                !canRun -> HintText("No run engine can execute this file type.", isError = true)
+                session == null -> HintText("Tap Run to execute the active file.")
+            }
+        }
+        HorizontalDividerLine()
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            if (output.isEmpty() && terminals.isEmpty()) {
+                HintText("No output yet.")
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                ) {
+                    if (output.isNotEmpty()) {
+                        item(key = "run-header") { PanelSubHeader("Run output", colors) }
+                        itemsIndexed(items = output, key = { index, _ -> "run:$index" }) { _, line ->
+                            RunLineRow(line, colors = colors)
+                        }
+                    }
+                    if (terminals.isNotEmpty()) {
+                        item(key = "term-header") { PanelSubHeader("Terminals", colors) }
+                        itemsIndexed(items = terminals, key = { _, t -> "term:${t.id}" }) { _, t ->
+                            TerminalSessionRow(
+                                session = t,
+                                selected = t.id == activeTerminalId,
+                                running = state.terminalRunning[t.id] ?: t.isRunning,
+                                onActivate = { vm.setActiveTerminal(t.id) },
+                                onClose = { vm.removeTerminalSession(t.id) },
+                                colors = colors,
+                            )
+                        }
+                        if (activeTerminal != null) {
+                            item(key = "term-console") {
+                                TerminalConsole(
+                                    session = activeTerminal,
+                                    lines = activeOutput,
+                                    running = activeRunning,
+                                    input = terminalInput,
+                                    onInputChange = { terminalInput = it },
+                                    onSend = {
+                                        if (terminalInput.isNotEmpty()) {
+                                            vm.sendTerminalInput(activeTerminal.id, terminalInput + "\n")
+                                            terminalInput = ""
+                                        }
+                                    },
+                                    colors = colors,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             if (running) {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
@@ -736,13 +775,13 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
                 text = "Run",
                 onClick = { vm.runRequested() },
                 primary = true,
-                enabled = canRun && session?.state != RunSessionState.RUNNING,
+                enabled = canRun && !running,
                 height = 42.dp,
             )
             PocketButton(
                 text = "Stop",
                 onClick = { vm.stopRun() },
-                enabled = session?.state == RunSessionState.RUNNING,
+                enabled = running,
                 height = 42.dp,
             )
             PocketButton(
@@ -761,12 +800,11 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
                 )
             }
         }
-        if (session?.state == RunSessionState.RUNNING) {
+        if (running) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                var stdinText by remember { mutableStateOf("") }
                 PocketTextField(
                     value = stdinText,
                     onValueChange = { stdinText = it },
@@ -783,39 +821,150 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
                 )
             }
         }
-        // Terminal session controls
         HorizontalDividerLine()
-        Column(
+        Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            Text(
+                text = "Terminal Sessions",
+                color = colors.fg,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            PocketButton(
+                text = "New Terminal",
+                onClick = {
+                    val project = state.project
+                    vm.createTerminalSession(
+                        "Terminal ${terminals.size + 1}",
+                        project?.mirrorDir ?: "",
+                    )
+                },
+                height = 40.dp,
+            )
+        }
+        if (terminals.isEmpty()) {
+            HintText("No terminal sessions. Tap 'New Terminal' to start one.")
+        }
+    }
+}
+
+@Composable
+private fun PanelSubHeader(text: String, colors: PocketColors) {
+    Text(
+        text = text.uppercase(),
+        color = colors.dm,
+        style = MaterialTheme.typography.labelMedium,
+        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun EngineBadge(label: String, selected: Boolean, colors: PocketColors) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = Modifier
+            .heightIn(min = 32.dp)
+            .clip(shape)
+            .background(if (selected) colors.ac.copy(alpha = 0.16f) else colors.bg)
+            .border(1.dp, if (selected) colors.ac else colors.ln, shape)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .semantics { contentDescription = "$label engine" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) colors.ac else colors.dm,
+            fontFamily = LocalMonoFontFamily.current,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun TerminalConsole(
+    session: TerminalSession,
+    lines: List<String>,
+    running: Boolean,
+    input: String,
+    onInputChange: (String) -> Unit,
+    onSend: () -> Unit,
+    colors: PocketColors,
+) {
+    val shape = RoundedCornerShape(6.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .clip(shape)
+            .background(colors.bg)
+            .border(1.dp, colors.ln, shape)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "${session.name} · ${session.workingDir.ifEmpty { "root" }}",
+                color = colors.dm,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = LocalMonoFontFamily.current,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (running) "running" else "stopped",
+                color = if (running) colors.ok else colors.dm,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        val visible = lines.takeLast(80)
+        if (visible.isEmpty()) {
+            Text(
+                text = if (running) "Shell ready. Type a command below." else "No output yet.",
+                color = colors.dm,
+                fontFamily = LocalMonoFontFamily.current,
+                fontSize = 11.5.sp,
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 160.dp)
+                    .verticalScroll(rememberScrollState()),
             ) {
-                Text(
-                    text = "Terminal Sessions",
-                    color = colors.fg,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                PocketButton(
-                    text = "New Terminal",
-                    onClick = {
-                        val project = state.project
-                        val dir = project?.mirrorDir ?: ""
-                        vm.createTerminalSession(
-                            "Terminal ${terminals.size + 1}",
-                            dir,
-                        )
-                    },
-                    height = 40.dp,
-                )
+                for (line in visible) {
+                    Text(
+                        text = line,
+                        color = colors.fg,
+                        fontFamily = LocalMonoFontFamily.current,
+                        fontSize = 11.5.sp,
+                    )
+                }
             }
-            if (terminals.isEmpty()) {
-                HintText("No terminal sessions. Tap 'New Terminal' to start one.")
-            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PocketTextField(
+                value = input,
+                onValueChange = onInputChange,
+                modifier = Modifier.weight(1f),
+                placeholder = "Command…",
+                onEnter = { onSend() },
+            )
+            PocketButton(
+                text = "Send",
+                onClick = onSend,
+                enabled = input.isNotEmpty(),
+                height = 40.dp,
+            )
         }
     }
 }
@@ -830,21 +979,20 @@ private fun RunLineRow(line: RunLine, colors: PocketColors) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = {})
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+            .padding(horizontal = 14.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = prefix,
             color = colors.dm,
             style = MaterialTheme.typography.bodySmall,
-            fontFamily = com.pocketcode.app.ui.theme.LocalMonoFontFamily.current,
+            fontFamily = LocalMonoFontFamily.current,
         )
         Text(
             text = line.text,
             color = color,
             style = MaterialTheme.typography.bodySmall,
-            fontFamily = com.pocketcode.app.ui.theme.LocalMonoFontFamily.current,
+            fontFamily = LocalMonoFontFamily.current,
         )
     }
 }
@@ -852,24 +1000,25 @@ private fun RunLineRow(line: RunLine, colors: PocketColors) {
 @Composable
 private fun TerminalSessionRow(
     session: TerminalSession,
-    onActivate: (String) -> Unit,
-    onSendInput: (String) -> Unit,
-    onClose: (String) -> Unit,
+    selected: Boolean,
+    running: Boolean,
+    onActivate: () -> Unit,
+    onClose: () -> Unit,
     colors: PocketColors,
 ) {
-    val isRunning = session.isRunning
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = { onActivate(session.id) })
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+            .background(if (selected) colors.pn2 else colors.pn)
+            .clickable(role = Role.Button, onClick = onActivate)
+            .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = session.name,
             color = colors.fg,
             style = MaterialTheme.typography.bodySmall,
-            fontFamily = com.pocketcode.app.ui.theme.LocalMonoFontFamily.current,
+            fontFamily = LocalMonoFontFamily.current,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -878,21 +1027,22 @@ private fun TerminalSessionRow(
             text = session.workingDir,
             color = colors.dm,
             style = MaterialTheme.typography.bodySmall,
-            fontFamily = com.pocketcode.app.ui.theme.LocalMonoFontFamily.current,
+            fontFamily = LocalMonoFontFamily.current,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
         Text(
-            text = if (isRunning) "running" else "stopped",
-            color = if (isRunning) colors.ok else colors.dm,
+            text = if (running) "running" else "stopped",
+            color = if (running) colors.ok else colors.dm,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Medium,
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(4.dp))
         PocketButton(
             text = "×",
-            onClick = { onClose(session.id) },
+            onClick = onClose,
             height = 36.dp,
         )
     }

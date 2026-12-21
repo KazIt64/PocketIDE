@@ -18,7 +18,7 @@ class JavaEngine(private val context: Context) : AbstractRunEngine(EngineId.JAVA
 
     override val isAvailable: Boolean = isJavaAvailable()
     override val unavailableReason: String? = if (isAvailable) null else "javac/java not found in PATH"
-    override val extensions: List<String> = listOf("java", "kt")
+    override val extensions: List<String> = listOf("java")
 
     private fun isJavaAvailable(): Boolean {
         return try {

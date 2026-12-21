@@ -14,7 +14,7 @@ import com.pocketcode.app.data.projects.PinnedItem
 import com.pocketcode.app.data.projects.ProjectFile
 import com.pocketcode.app.data.projects.ProjectRepository
 import com.pocketcode.app.data.projects.ProjectSession
-import com.pocketcode.app.data.projects.RecentProject
+import com.pocketcode.app.data.projects.Templates
 import com.pocketcode.app.data.settings.AppSettings
 import com.pocketcode.app.data.settings.KeyAction
 import com.pocketcode.app.data.settings.KeyBarConfig
@@ -32,29 +32,29 @@ import com.pocketcode.app.data.workspace.RemoteState
 import com.pocketcode.app.data.workspace.SaveCoordinator
 import com.pocketcode.app.data.workspace.StructureExtractor
 import com.pocketcode.app.data.workspace.WorkspaceSyncer
-import com.pocketcode.app.data.workspace.terminal.TerminalEngine
-import com.pocketcode.app.data.workspace.terminal.TerminalSession
-import com.pocketcode.app.data.workspace.run.completion.CompletionItem
-import com.pocketcode.app.data.workspace.run.completion.CompletionContext
-import com.pocketcode.app.data.workspace.run.completion.CompletionManager
 import com.pocketcode.app.data.workspace.run.RunCoordinator
 import com.pocketcode.app.data.workspace.run.RunEngine
 import com.pocketcode.app.data.workspace.run.RunLine
-import com.pocketcode.app.data.workspace.run.RunSession
+import com.pocketcode.app.data.workspace.run.completion.CompletionContext
+import com.pocketcode.app.data.workspace.run.completion.CompletionItem
+import com.pocketcode.app.data.workspace.run.completion.CompletionManager
+import com.pocketcode.app.data.workspace.terminal.TerminalEngine
+import com.pocketcode.app.data.workspace.terminal.TerminalSession
 import com.pocketcode.app.editor.Abbreviations
-import com.pocketcode.app.editor.TextSearch
+import com.pocketcode.app.editor.EditorTextOps
 import com.pocketcode.app.editor.InlineSuggestions
 import com.pocketcode.app.editor.InlineSuggestions.Suggestion
 import com.pocketcode.app.editor.Languages
 import com.pocketcode.app.editor.PocketColorScheme
-import com.pocketcode.app.editor.PocketLanguage
-import com.pocketcode.app.data.projects.Templates
+import com.pocketcode.app.editor.TextSearch
 import com.pocketcode.app.ui.editor.EditorController
-import kotlinx.coroutines.CoroutineScope
+import com.pocketcode.app.ui.panels.toWideTool
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -90,16 +90,65 @@ class MainViewModel(
     private var structureJob: Job? = null
     private var suppressSuggestion = false
     private var loadingEditor = false
+    private var lastAppliedSettings: AppSettings? = null
+
+    private var pendingNewProjectName: String? = null
+    private var pendingNewProjectTemplateId: String = "html"
 
     private val completionManager = CompletionManager()
+    private val terminalJobs = HashMap<String, Job>()
 
     private val dismissedRemote = HashMap<String, RemoteFingerprint>()
     private data class RemoteFingerprint(val state: RemoteState, val size: Long, val mtime: Long)
 
     private var conflictFingerprint: RemoteFingerprint? = null
 
-    private data class PendingMove(val oldPath: String, val newPath: String, val isDir: Boolean)
-    private var pendingMove: PendingMove? = null
+    init {
+        viewModelScope.launch {
+            settingsRepo.settings.collect { settings ->
+                val previous = lastAppliedSettings
+                _state.update { it.copy(settings = settings, settingsLoaded = true) }
+                val editorChanged = previous == null ||
+                    previous.theme != settings.theme ||
+                    previous.fontSize != settings.fontSize ||
+                    previous.tabSize != settings.tabSize ||
+                    previous.wordWrap != settings.wordWrap ||
+                    previous.lineNumbers != settings.lineNumbers ||
+                    previous.largeText != settings.largeText
+                lastAppliedSettings = settings
+                if (editorChanged) applySettingsToActiveController()
+            }
+        }
+        viewModelScope.launch {
+            syncer.events.collect { event ->
+                when (event) {
+                    is WorkspaceSyncer.Event.PushFinished -> {
+                        val pending = syncer.pendingPushCount()
+                        _state.update { st ->
+                            st.copy(
+                                pendingPushes = pending,
+                                pushFailure = when {
+                                    !event.success -> event.message ?: "Could not save ${event.path} to the folder"
+                                    pending == 0 -> null
+                                    else -> st.pushFailure
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            runCoordinator.session.collect { session ->
+                _state.update { it.copy(runSession = session) }
+            }
+        }
+        viewModelScope.launch {
+            runCoordinator.output.collect { lines ->
+                _state.update { it.copy(runOutput = lines) }
+            }
+        }
+    }
 
     private val editorListener = object : EditorController.Listener {
         override fun onEditorTextChanged(text: String, fromUser: Boolean) {
@@ -135,6 +184,7 @@ class MainViewModel(
                     },
                 )
             }
+            if (!loadingEditor) schedulePersistSession()
             if (!selected && !suppressSuggestion && !loadingEditor) {
                 scheduleSuggestion()
             } else if (selected) {
@@ -153,13 +203,21 @@ class MainViewModel(
     fun onAppBackground() {
         appForeground = false
         pollJob?.cancel()
-        saveAllNow()
+        pollJob = null
+        viewModelScope.launch {
+            runCatching {
+                flushDirty()
+                syncer.awaitPending()
+                persistSessionNow()
+            }
+        }
     }
 
     fun handleEscape(): Boolean {
         val s = _state.value
         if (s.conflict != null) {
             _state.update { it.copy(conflict = null) }
+            conflictFingerprint = null
             return true
         }
         if (s.overlay != null) {
@@ -174,6 +232,14 @@ class MainViewModel(
             _state.update { it.copy(drawerOpen = false) }
             return true
         }
+        if (s.activePanel != null) {
+            _state.update { it.copy(activePanel = null) }
+            return true
+        }
+        if (s.sidebarTool != null) {
+            _state.update { it.copy(sidebarTool = null) }
+            return true
+        }
         return false
     }
 
@@ -182,20 +248,136 @@ class MainViewModel(
         val sug = s.suggestion ?: return false
         val c = controller ?: return false
         val tab = activeTab() ?: return false
-        if (tab.path != sug.path) return false
-        val text = c.editor.text
+        if (tab.path != sug.path || tab.readOnly) return false
+        val text = c.editor.text.toString()
         val lines = text.lines()
-        val line = lines.elementAtOrElse(sug.line) { "" }
-        val newLine = line.take(sug.from) + sug.text + line.substring(sug.to)
-        val newText = lines.mapIndexed { i, l -> if (i == sug.line) newLine else l }.joinToString("\n")
-        c.editor.setText(newText)
-        _state.update { it.copy(suggestion = null) }
+        val line = lines.getOrNull(sug.line) ?: return false
+        val from = sug.from.coerceIn(0, line.length)
+        val to = sug.to.coerceIn(from, line.length)
+        val newLine = line.substring(0, from) + sug.text + line.substring(to)
+        val newText = lines.toMutableList().apply { this[sug.line] = newLine }.joinToString("\n")
+        val cursorCol = (from + sug.cursorOffset).coerceIn(0, newLine.length)
+        c.replaceRangeAndSelect(sug.line, from, sug.line, to, sug.text, sug.line, cursorCol, clearSuggestionRefresh = true)
+        _state.update { st ->
+            st.copy(
+                suggestion = null,
+                tabs = st.tabs.map {
+                    if (it.path == tab.path) it.copy(text = newText, cursorLine = sug.line, cursorCol = cursorCol) else it
+                },
+            )
+        }
+        saveCoordinator.schedule(tab.path, newText.length)
+        return true
+    }
+
+    fun handleTab(): Boolean {
+        val s = _state.value
+        if (s.overlay != null || s.conflict != null) return false
+        if (acceptSuggestion()) return true
+        val tab = activeTab() ?: return false
+        if (tab.readOnly) return false
+        val c = controller ?: return false
+        c.insertAtCursor("  ", 2)
         return true
     }
 
     fun dispatchShortcut(keyCode: Int, ctrl: Boolean, shift: Boolean, alt: Boolean): Boolean {
-        if (_state.value.overlay != null || _state.value.conflict != null) return false
+        val s = _state.value
+        if (s.overlay != null || s.conflict != null) return false
+        if (ctrl && !alt) {
+            when {
+                !shift && keyCode == KeyEvent.KEYCODE_S -> {
+                    saveAllNow()
+                    return true
+                }
+                !shift && keyCode == KeyEvent.KEYCODE_P -> {
+                    openQuickOpen()
+                    return true
+                }
+                shift && keyCode == KeyEvent.KEYCODE_P -> {
+                    _state.update { it.copy(overlay = Overlay.SearchEverywhere) }
+                    return true
+                }
+                !shift && keyCode == KeyEvent.KEYCODE_F -> {
+                    if (activeTab() != null) openFindInFile(false)
+                    return true
+                }
+                shift && keyCode == KeyEvent.KEYCODE_F -> {
+                    openFindInFiles(false)
+                    return true
+                }
+                shift && keyCode == KeyEvent.KEYCODE_H -> {
+                    openFindInFiles(true)
+                    return true
+                }
+                !shift && keyCode == KeyEvent.KEYCODE_G -> {
+                    openGoToLine()
+                    return true
+                }
+                !shift && keyCode == KeyEvent.KEYCODE_W -> {
+                    closeActiveTab()
+                    return true
+                }
+                !shift && keyCode == KeyEvent.KEYCODE_B -> {
+                    toggleProjectPanel()
+                    return true
+                }
+                !shift && (keyCode == KeyEvent.KEYCODE_SLASH || keyCode == KeyEvent.KEYCODE_NUMPAD_DIVIDE) -> {
+                    toggleComment()
+                    return true
+                }
+            }
+        }
+        if (alt && !ctrl) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    moveActiveLines(up = true)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (shift) duplicateActiveLines() else moveActiveLines(up = false)
+                    return true
+                }
+            }
+        }
         return false
+    }
+
+    private fun toggleProjectPanel() {
+        val s = _state.value
+        if (s.isWide) {
+            _state.update { it.copy(sidebarTool = if (it.sidebarTool == WideTool.PROJECT) null else WideTool.PROJECT) }
+        } else {
+            openBottomPanel(Panel.FILES)
+        }
+    }
+
+    private fun moveActiveLines(up: Boolean) {
+        val tab = activeTab() ?: return
+        if (tab.readOnly) return
+        val c = controller ?: return
+        val lines = c.lineTexts()
+        if (lines.isEmpty()) return
+        val startLine = if (c.hasSelection()) minOf(c.selectionStartLine(), c.selectionEndLine()) else c.cursorLine()
+        val endLine = if (c.hasSelection()) maxOf(c.selectionStartLine(), c.selectionEndLine()) else c.cursorLine()
+        val edit = if (up) {
+            EditorTextOps.moveLineUp(lines.size, { lines[it] }, startLine, endLine, c.cursorCol())
+        } else {
+            EditorTextOps.moveLineDown(lines.size, { lines[it] }, startLine, endLine, c.cursorCol())
+        }
+        if (edit != null) c.applyLineEdit(edit)
+    }
+
+    private fun duplicateActiveLines() {
+        val tab = activeTab() ?: return
+        if (tab.readOnly) return
+        val c = controller ?: return
+        val lines = c.lineTexts()
+        if (lines.isEmpty()) return
+        val startLine = if (c.hasSelection()) minOf(c.selectionStartLine(), c.selectionEndLine()) else c.cursorLine()
+        val endLine = if (c.hasSelection()) maxOf(c.selectionStartLine(), c.selectionEndLine()) else c.cursorLine()
+        val edit = EditorTextOps.duplicateLineDown(lines.size, { lines[it] }, startLine, endLine, c.cursorCol())
+        if (edit != null) c.applyLineEdit(edit)
     }
 
     fun activeTab(): EditorTab? {
@@ -207,21 +389,32 @@ class MainViewModel(
 
     private suspend fun savePathNow(path: String) {
         val tab = _state.value.tabs.firstOrNull { it.path == path } ?: return
-        val ok = syncer.saveMirror(path, tab.text)
-        if (ok) {
-            _state.update { st ->
-                st.copy(tabs = st.tabs.map { if (it.path == path) it.copy(savedText = tab.text) else it })
-            }
+        if (tab.readOnly) return
+        val textToSave = tab.text
+        val ok = syncer.saveMirror(path, textToSave)
+        if (!ok) {
+            _state.update { it.copy(pushFailure = "Could not save $path locally") }
+            return
+        }
+        syncer.enqueuePush(viewModelScope, path)
+        _state.update { st ->
+            st.copy(
+                tabs = st.tabs.map { t ->
+                    if (t.path == path && t.text == textToSave) t.copy(savedText = textToSave) else t
+                },
+                pendingPushes = syncer.pendingPushCount(),
+            )
         }
     }
 
+    private suspend fun flushDirty() {
+        val dirty = _state.value.tabs.filter { it.dirty }
+        for (tab in dirty) savePathNow(tab.path)
+    }
+
     fun saveAllNow() {
-        val s = _state.value
-        val dirty = s.tabs.filter { it.dirty }
         viewModelScope.launch {
-            for (tab in dirty) {
-                savePathNow(tab.path)
-            }
+            flushDirty()
         }
     }
 
@@ -236,7 +429,6 @@ class MainViewModel(
     }
 
     private fun computeCompletion(path: String, text: String) {
-        val c = controller ?: return
         val tab = activeTab() ?: return
         val line = tab.cursorLine
         val col = tab.cursorCol
@@ -295,12 +487,12 @@ class MainViewModel(
     fun acceptCompletion(item: CompletionItem) {
         val c = controller ?: return
         val tab = activeTab() ?: return
-        val path = tab.path
-        val text = c.editor.text
+        if (tab.readOnly) return
+        val text = c.editor.text.toString()
         val docLines = text.lines()
         val currentLine = docLines.elementAtOrElse(tab.cursorLine) { "" }
-
-        val beforeCursor = currentLine.take(Math.min(tab.cursorCol, currentLine.length))
+        val col = tab.cursorCol.coerceIn(0, currentLine.length)
+        val beforeCursor = currentLine.take(col)
         var lastNonWord = -1
         for (i in beforeCursor.indices) {
             val ch = beforeCursor[i]
@@ -308,22 +500,28 @@ class MainViewModel(
                 lastNonWord = i
             }
         }
-        val prefix = beforeCursor.substring(0, lastNonWord + 1)
-        val suffix = currentLine.substring(Math.min(tab.cursorCol, currentLine.length))
-        val newLine = prefix + item.insertText + suffix
-
+        val prefixLen = lastNonWord + 1
+        val suffix = currentLine.substring(col)
+        val newLine = currentLine.substring(0, prefixLen) + item.insertText + suffix
+        val newCol = prefixLen + item.insertText.length
         val newText = docLines.mapIndexed { i, l -> if (i == tab.cursorLine) newLine else l }.joinToString("\n")
 
-        val newCol = prefix.length + item.insertText.length
-
+        c.replaceRangeAndSelect(
+            tab.cursorLine, prefixLen, tab.cursorLine, col,
+            item.insertText, tab.cursorLine, newCol,
+            clearSuggestionRefresh = true,
+        )
         _state.update { st ->
-            st.copy(tabs = st.tabs.map { t -> if (t.path == tab.path) t.copy(text = newText) else t })
+            st.copy(
+                tabs = st.tabs.map { t ->
+                    if (t.path == tab.path) t.copy(text = newText, cursorLine = tab.cursorLine, cursorCol = newCol) else t
+                },
+                completionItems = emptyList(),
+                completionPrefix = "",
+                completionLine = -1,
+                completionCol = -1,
+            )
         }
-
-        c.editor.setText(newText)
-        c.selectRange(tab.cursorLine, newCol, tab.cursorLine, newCol)
-
-        _state.update { it.copy(completionItems = emptyList(), completionPrefix = "", completionLine = -1, completionCol = -1) }
     }
 
     fun dismissCompletion() {
@@ -336,33 +534,121 @@ class MainViewModel(
         folderPickerRequests.tryEmit(Unit)
     }
 
+    fun onFolderPicked(uri: Uri?) {
+        if (uri == null) {
+            pendingNewProjectName = null
+            return
+        }
+        if (pendingNewProjectName != null) {
+            createProjectFromTemplate(uri)
+        } else {
+            openProject(uri)
+        }
+    }
+
     fun openProject(uri: Uri) {
+        pendingNewProjectName = null
         viewModelScope.launch {
+            _state.update { it.copy(loadingProject = true, message = null) }
+            val previous = _state.value.project
+            pollJob?.cancel()
+            pollJob = null
+            runCatching {
+                flushDirty()
+                syncer.awaitPending()
+            }
+            syncer.detach()
             val result = repo.openProject(uri)
             if (result.isSuccess) {
-                val opened = result.getOrDefault(null)!!
-                _state.update { it.copy(
-                    project = opened,
-                    loadingProject = false,
-                    files = emptyList(),
-                    tabs = emptyList(),
-                    activePath = null,
-                    overlay = null,
-                    conflict = null,
-                )}
+                val opened = result.getOrThrow()
+                syncer.attach(WorkspaceSyncer.ProjectRef(opened.projectId, opened.uri, opened.name))
+                conflictFingerprint = null
+                dismissedRemote.clear()
+                val session = _state.value.settings.projectSessions[opened.projectId]
+                _state.update {
+                    it.copy(
+                        project = opened,
+                        loadingProject = false,
+                        files = emptyList(),
+                        tabs = emptyList(),
+                        activePath = null,
+                        expandedDirs = session?.expandedDirs?.toSet() ?: emptySet(),
+                        selectedDir = "",
+                        overlay = null,
+                        conflict = null,
+                        find = FindUiState(),
+                        findInFiles = FindInFilesUiState(),
+                        structure = emptyList(),
+                        structurePath = null,
+                        problems = emptyList(),
+                        lintPath = null,
+                        suggestion = null,
+                        completionItems = emptyList(),
+                        completionLine = -1,
+                        completionCol = -1,
+                        activePanel = null,
+                        sidebarTool = null,
+                        drawerOpen = false,
+                        providerUnreachable = false,
+                        pendingPushes = 0,
+                        pushFailure = null,
+                        message = null,
+                    )
+                }
                 loadProjectFiles(opened)
-                viewModelScope.launch { settingsRepo.addRecent(opened.uri, opened.name) }
+                restoreSession(opened, session)
+                settingsRepo.addRecent(opened.uri, opened.name)
+                _state.update { it.copy(loadingProject = false) }
+                startPolling()
             } else {
-                _state.update { it.copy(loadingProject = false, message = "Failed to open project: ${result.exceptionOrNull()?.message}") }
+                if (previous != null) {
+                    syncer.attach(WorkspaceSyncer.ProjectRef(previous.projectId, previous.uri, previous.name))
+                    startPolling()
+                }
+                _state.update {
+                    it.copy(
+                        loadingProject = false,
+                        message = "Failed to open project: ${result.exceptionOrNull()?.message}",
+                    )
+                }
             }
         }
     }
 
-    private fun loadProjectFiles(opened: OpenedProject) {
-        viewModelScope.launch {
-            val files = repo.listMirror(opened.projectId)
-            _state.update { it.copy(files = files, loadingProject = false) }
+    private suspend fun restoreSession(opened: OpenedProject, session: ProjectSession?) {
+        if (session == null) return
+        val validPaths = _state.value.files.filter { it.size != -1L }.map { it.path }.toSet()
+        val restored = ArrayList<String>()
+        for (path in session.openTabs) {
+            if (path !in validPaths) continue
+            if (_state.value.tabs.any { it.path == path }) continue
+            val tab = buildTabFromMirror(opened, path, session.cursorByPath[path]) ?: continue
+            _state.update { st ->
+                if (st.project?.projectId != opened.projectId) st
+                else st.copy(tabs = st.tabs + tab)
+            }
+            restored += path
         }
+        val active = session.activeFile?.takeIf { it in restored } ?: restored.firstOrNull()
+        if (active != null) {
+            _state.update { it.copy(activePath = active) }
+            _state.value.tabs.firstOrNull { it.path == active }?.let { loadTabIntoEditor(it) }
+            val cursor = session.cursorByPath[active]
+            if (cursor != null) {
+                controller?.selectRange(cursor.line, cursor.column, cursor.line, cursor.column, scroll = false)
+            }
+        }
+    }
+
+    private suspend fun loadProjectFiles(opened: OpenedProject) {
+        val files = repo.listMirror(opened.projectId)
+        _state.update { st ->
+            if (st.project?.projectId == opened.projectId) st.copy(files = files, loadingProject = false) else st
+        }
+    }
+
+    private fun loadProjectFilesAsync(opened: OpenedProject) {
+        viewModelScope.launch { loadProjectFiles(opened) }
     }
 
     fun openRecent(uri: String) {
@@ -381,12 +667,7 @@ class MainViewModel(
             val item = _state.value.settings.recents.firstOrNull { it.uri == uri }
                 ?.let { PinnedItem(id = it.uri, name = it.name, language = "", time = it.lastOpened, projectUri = it.uri, projectName = it.name, path = "") }
                 ?: return@launch
-            val nowPinned = settingsRepo.togglePinned(item)
-            _state.update { it.copy(
-                settings = it.settings.copy(
-                    pinned = if (nowPinned) it.settings.pinned + item else it.settings.pinned - item
-                )
-            )}
+            settingsRepo.togglePinned(item)
         }
     }
 
@@ -399,12 +680,7 @@ class MainViewModel(
         val project = s.project ?: return
         viewModelScope.launch {
             val item = PinnedItem(id = project.uri, name = project.name, language = "", time = System.currentTimeMillis(), projectUri = project.uri, projectName = project.name, path = "")
-            val nowPinned = settingsRepo.togglePinned(item)
-            _state.update { it.copy(
-                settings = it.settings.copy(
-                    pinned = if (nowPinned) it.settings.pinned + item else it.settings.pinned - item
-                )
-            )}
+            settingsRepo.togglePinned(item)
         }
     }
 
@@ -431,21 +707,22 @@ class MainViewModel(
         when (action) {
             is InputAction.NewFile -> {
                 val parent = action.parentDir
-                val path = if (parent.isBlank()) result else "$parent/$result"
+                val path = if (parent.isBlank()) result.trim() else "$parent/${result.trim()}"
                 viewModelScope.launch { createFile(path) }
             }
             is InputAction.NewFolder -> {
                 val parent = action.parentDir
-                val path = if (parent.isBlank()) result else "$parent/$result"
+                val path = if (parent.isBlank()) result.trim() else "$parent/${result.trim()}"
                 viewModelScope.launch { createFolder(path) }
             }
             is InputAction.NewProject -> {
+                pendingNewProjectName = result.trim()
+                pendingNewProjectTemplateId = _state.value.newProjectTemplateId
                 folderPickerRequests.tryEmit(Unit)
-                pendingMove = null
-                _state.update { it.copy(message = "Creating project '$result'...") }
+                showMessage("Choose where to create \"${result.trim()}\"")
             }
             is InputAction.Rename -> {
-                viewModelScope.launch { renameFile(action.path, result) }
+                viewModelScope.launch { renameFile(action.path, result.trim()) }
             }
         }
         closeOverlay()
@@ -455,94 +732,329 @@ class MainViewModel(
         _state.update { it.copy(overlay = null) }
     }
 
+    fun createProjectFromTemplate(uri: Uri) {
+        val name = pendingNewProjectName ?: run {
+            openProject(uri)
+            return
+        }
+        pendingNewProjectName = null
+        val templateId = pendingNewProjectTemplateId
+        viewModelScope.launch {
+            showMessage("Creating project \"$name\"…")
+            val previous = _state.value.project
+            pollJob?.cancel()
+            pollJob = null
+            runCatching {
+                flushDirty()
+                syncer.awaitPending()
+            }
+            syncer.detach()
+            val opened = repo.openProject(uri)
+            if (opened.isFailure) {
+                if (previous != null) {
+                    syncer.attach(WorkspaceSyncer.ProjectRef(previous.projectId, previous.uri, previous.name))
+                    startPolling()
+                }
+                showMessage("Failed to create project: ${opened.exceptionOrNull()?.message}")
+                return@launch
+            }
+            val base = opened.getOrThrow()
+            val template = Templates.template(templateId) ?: Templates.ALL.first()
+            val files = Templates.filesFor(template, name)
+            val error = repo.createProjectInTree(base.projectId, base.uri, name, files)
+            if (error != null) {
+                if (previous != null) {
+                    syncer.attach(WorkspaceSyncer.ProjectRef(previous.projectId, previous.uri, previous.name))
+                    startPolling()
+                }
+                showMessage(error)
+                return@launch
+            }
+            syncer.attach(WorkspaceSyncer.ProjectRef(base.projectId, base.uri, base.name))
+            conflictFingerprint = null
+            dismissedRemote.clear()
+            val folder = repo.sanitizeName(name)
+            _state.update {
+                it.copy(
+                    project = base,
+                    loadingProject = false,
+                    files = emptyList(),
+                    tabs = emptyList(),
+                    activePath = null,
+                    expandedDirs = setOf(folder),
+                    selectedDir = folder,
+                    overlay = null,
+                    conflict = null,
+                    find = FindUiState(),
+                    findInFiles = FindInFilesUiState(),
+                    structure = emptyList(),
+                    structurePath = null,
+                    problems = emptyList(),
+                    lintPath = null,
+                    suggestion = null,
+                    completionItems = emptyList(),
+                    completionLine = -1,
+                    completionCol = -1,
+                    activePanel = null,
+                    sidebarTool = null,
+                    drawerOpen = false,
+                    providerUnreachable = false,
+                    pendingPushes = 0,
+                    pushFailure = null,
+                )
+            }
+            loadProjectFiles(base)
+            settingsRepo.addRecent(base.uri, base.name)
+            openFile("$folder/${template.main}")
+            startPolling()
+            showMessage("Created project \"$name\"")
+        }
+    }
+
     private suspend fun createFile(path: String) {
         val project = _state.value.project ?: return
-        val parentDir = path.substringBeforeLast('/')
+        if (_state.value.files.any { it.path == path }) {
+            showMessage("\"${path.substringAfterLast('/')}\" already exists")
+            return
+        }
+        val parentDir = path.substringBeforeLast('/', "")
         if (parentDir.isNotEmpty() && parentDir != path) {
+            val changed = syncer.hasRemoteChangesUnder(parentDir)
+            if (changed == null) {
+                _state.update { it.copy(providerUnreachable = true) }
+                showMessage("Can't reach the project folder.")
+                return
+            }
+            if (changed) {
+                showMessage("That folder has changes not yet synced. Retry sync first.")
+                return
+            }
+            if (!repo.createRemoteDir(project.uri, parentDir)) {
+                _state.update { it.copy(providerUnreachable = true) }
+                showMessage("Couldn't create the folder in the project folder.")
+                return
+            }
             repo.createLocalDir(project.projectId, parentDir)
         }
-        val written = repo.writeLocalText(project.projectId, path, "")
-        if (written) {
-            loadProjectFiles(project)
-            openFile(path)
+        if (!repo.writeLocalText(project.projectId, path, "")) {
+            showMessage("Couldn't create the file locally.")
+            return
         }
+        if (!repo.pushText(project.projectId, project.uri, path, "")) {
+            repo.deleteLocal(project.projectId, path)
+            _state.update { it.copy(providerUnreachable = true) }
+            showMessage("Couldn't create \"${path.substringAfterLast('/')}\" in the project folder.")
+            return
+        }
+        loadProjectFiles(project)
+        openFile(path)
     }
 
     private suspend fun createFolder(path: String) {
         val project = _state.value.project ?: return
-        val ok = repo.createLocalDir(project.projectId, path)
-        if (ok) {
-            loadProjectFiles(project)
+        if (_state.value.files.any { it.path == path }) {
+            showMessage("\"${path.substringAfterLast('/')}\" already exists")
+            return
         }
+        val parentDir = path.substringBeforeLast('/', "")
+        if (parentDir.isNotEmpty() && parentDir != path) {
+            val changed = syncer.hasRemoteChangesUnder(parentDir)
+            if (changed == null) {
+                _state.update { it.copy(providerUnreachable = true) }
+                showMessage("Can't reach the project folder.")
+                return
+            }
+            if (changed) {
+                showMessage("That folder has changes not yet synced. Retry sync first.")
+                return
+            }
+        }
+        if (!repo.createRemoteDir(project.uri, path)) {
+            _state.update { it.copy(providerUnreachable = true) }
+            showMessage("Couldn't create the folder in the project folder.")
+            return
+        }
+        if (!repo.createLocalDir(project.projectId, path)) {
+            showMessage("Couldn't create the folder locally.")
+            return
+        }
+        loadProjectFiles(project)
     }
 
     private suspend fun renameFile(oldPath: String, newName: String) {
         val project = _state.value.project ?: return
-        val parent = oldPath.substringBeforeLast('/')
+        val parent = oldPath.substringBeforeLast('/', "")
         val newPath = if (parent.isEmpty()) newName else "$parent/$newName"
-        val ok = repo.renameLocal(project.projectId, oldPath, newPath)
-        if (ok) {
+        if (newPath == oldPath) return
+        if (_state.value.files.any { it.path == newPath }) {
+            showMessage("\"$newName\" already exists")
+            return
+        }
+        val changed = syncer.hasRemoteChangesUnder(oldPath)
+        if (changed == null) {
+            _state.update { it.copy(providerUnreachable = true) }
+            showMessage("Can't reach the project folder.")
+            return
+        }
+        if (changed) {
+            showMessage("This item has changes not yet synced. Retry sync before renaming.")
+            return
+        }
+        val isDir = _state.value.files.firstOrNull { it.path == oldPath }?.size == -1L
+        if (!repo.renameRemote(project.projectId, project.uri, oldPath, newName)) {
+            _state.update { it.copy(providerUnreachable = true) }
+            showMessage("Couldn't rename in the project folder.")
+            return
+        }
+        if (!repo.renameLocal(project.projectId, oldPath, newPath)) {
+            showMessage("Renamed in the folder but couldn't update the local copy.")
             loadProjectFiles(project)
-            _state.update { st ->
-                st.copy(
-                    tabs = st.tabs.map { t -> if (t.path == oldPath) t.copy(path = newPath) else t },
-                    activePath = if (st.activePath == oldPath) newPath else st.activePath,
+            return
+        }
+        _state.value.tabs.filter { it.path == oldPath || (isDir && it.path.startsWith("$oldPath/")) }
+            .forEach { saveCoordinator.cancel(it.path) }
+        _state.update { st ->
+            fun remap(p: String): String = when {
+                p == oldPath -> newPath
+                isDir && p.startsWith("$oldPath/") -> newPath + p.removePrefix(oldPath)
+                else -> p
+            }
+            val tabs = st.tabs.map { t ->
+                if (t.path == oldPath || (isDir && t.path.startsWith("$oldPath/"))) {
+                    t.copy(path = remap(t.path))
+                } else {
+                    t
+                }
+            }
+            st.copy(
+                tabs = tabs,
+                activePath = st.activePath?.let { remap(it) },
+                expandedDirs = st.expandedDirs.map { remap(it) }.toSet(),
+                selectedDir = remap(st.selectedDir),
+                structurePath = st.structurePath?.let { remap(it) },
+                lintPath = st.lintPath?.let { remap(it) },
+            )
+        }
+        _state.value.activeTab?.let { loadTabIntoEditor(it) }
+        runCatching { syncer.rebuildSnapshot() }
+        loadProjectFiles(project)
+        schedulePersistSession()
+    }
+
+    fun closeProject() {
+        viewModelScope.launch {
+            pollJob?.cancel()
+            pollJob = null
+            pendingNewProjectName = null
+            runCatching {
+                flushDirty()
+                syncer.awaitPending()
+            }
+            syncer.detach()
+            saveCoordinator.cancelAll()
+            conflictFingerprint = null
+            dismissedRemote.clear()
+            terminalJobs.values.forEach { it.cancel() }
+            terminalJobs.clear()
+            terminalEngine.stopAllSessions()
+            runCoordinator.clear()
+            _state.update {
+                it.copy(
+                    project = null,
+                    files = emptyList(),
+                    tabs = emptyList(),
+                    activePath = null,
+                    expandedDirs = emptySet(),
+                    selectedDir = "",
+                    structure = emptyList(),
+                    structurePath = null,
+                    problems = emptyList(),
+                    lintPath = null,
+                    suggestion = null,
+                    completionItems = emptyList(),
+                    completionLine = -1,
+                    completionCol = -1,
+                    overlay = null,
+                    conflict = null,
+                    find = FindUiState(),
+                    findInFiles = FindInFilesUiState(),
+                    drawerOpen = false,
+                    activePanel = null,
+                    sidebarTool = null,
+                    terminalSessions = emptyList(),
+                    activeTerminalId = null,
+                    terminalOutput = emptyMap(),
+                    terminalRunning = emptyMap(),
+                    runSession = null,
+                    runOutput = emptyList(),
+                    providerUnreachable = false,
+                    pendingPushes = 0,
+                    pushFailure = null,
+                    message = null,
                 )
             }
         }
     }
 
-    fun closeProject() {
-        saveAllNow()
-        _state.update { it.copy(
-            project = null,
-            files = emptyList(),
-            tabs = emptyList(),
-            activePath = null,
-            structure = emptyList(),
-            structurePath = null,
-            overlay = null,
-            conflict = null,
-        )}
-    }
-
     // --- Tabs ---
 
     fun selectTab(path: String) {
+        val s = _state.value
+        val tab = s.tabs.firstOrNull { it.path == path } ?: return
+        if (s.activePath == path) {
+            if (controller?.currentPath != path) loadTabIntoEditor(tab)
+            return
+        }
+        val prev = s.activeTab
         _state.update { it.copy(activePath = path) }
-        val tab = _state.value.tabs.firstOrNull { it.path == path } ?: return
-        val project = _state.value.project ?: return
-        viewModelScope.launch {
-            val read = repo.readLocal(project.projectId, path)
-            if (read.exists) {
-                loadingEditor = true
-                controller?.let { c ->
-                    val palette = if (_state.value.settings.theme == com.pocketcode.app.data.settings.ThemeMode.DARCULA) {
-                        PocketColorScheme.Palette.DARK
-                    } else {
-                        PocketColorScheme.Palette.LIGHT
-                    }
-                    c.load(com.pocketcode.app.ui.editor.EditorController.LoadRequest(
-                        path = path,
-                        text = read.text ?: "",
-                        highlightKind = tab.kind,
-                        palette = palette,
-                        settings = _state.value.settings,
-                        cursorLine = tab.cursorLine,
-                        cursorCol = tab.cursorCol,
-                    ))
-                }
-                loadingEditor = false
-            }
+        if (prev != null && prev.dirty) {
+            saveCoordinator.cancel(prev.path)
+            viewModelScope.launch { savePathNow(prev.path) }
+        }
+        loadTabIntoEditor(tab)
+        schedulePersistSession()
+    }
+
+    private fun loadTabIntoEditor(tab: EditorTab) {
+        val c = controller ?: return
+        val settings = _state.value.settings
+        loadingEditor = true
+        try {
+            c.load(
+                EditorController.LoadRequest(
+                    path = tab.path,
+                    text = tab.text,
+                    highlightKind = tab.kind,
+                    palette = paletteFor(settings),
+                    settings = settings,
+                    cursorLine = tab.cursorLine,
+                    cursorCol = tab.cursorCol,
+                ),
+            )
+        } finally {
+            loadingEditor = false
         }
     }
 
     fun closeTab(path: String) {
+        val s = _state.value
+        val tab = s.tabs.firstOrNull { it.path == path } ?: return
+        saveCoordinator.cancel(path)
+        if (tab.dirty) {
+            viewModelScope.launch {
+                if (syncer.saveMirror(path, tab.text)) {
+                    syncer.enqueuePush(viewModelScope, path)
+                    _state.update { it.copy(pendingPushes = syncer.pendingPushCount()) }
+                }
+            }
+        }
         _state.update { st ->
             val tabs = st.tabs.filter { it.path != path }
             val activePath = if (st.activePath == path) tabs.firstOrNull()?.path else st.activePath
             st.copy(tabs = tabs, activePath = activePath)
         }
+        _state.value.activeTab?.let { loadTabIntoEditor(it) }
+        schedulePersistSession()
     }
 
     fun closeActiveTab() {
@@ -553,10 +1065,10 @@ class MainViewModel(
     fun goToLine(line: Int) {
         val c = controller ?: return
         val tab = activeTab() ?: return
+        if (tab.readOnly) return
         val content = c.editor.text.toString()
         val target = line.coerceIn(1, content.lines().size) - 1
-        val col = 0
-        c.selectRange(target, col, target, col)
+        c.selectRange(target, 0, target, 0)
     }
 
     fun quickOpenItems(): List<ProjectFile> {
@@ -623,29 +1135,47 @@ class MainViewModel(
 
     // --- File Tree ---
 
+    private suspend fun buildTabFromMirror(project: OpenedProject, path: String, cursor: CursorPos?): EditorTab? {
+        val read = repo.readLocal(project.projectId, path)
+        if (!read.exists) {
+            showMessage("File not found: $path")
+            return null
+        }
+        if (read.binary) {
+            showMessage("Cannot open binary file: $path")
+            return null
+        }
+        if (read.tooLarge) {
+            showMessage("File is too large to edit: $path")
+            return null
+        }
+        val ext = path.substringAfterLast('.', "").lowercase()
+        val kind = Languages.byExtension[ext] ?: "txt"
+        val text = read.text ?: ""
+        return EditorTab(
+            path = path,
+            text = text,
+            savedText = text,
+            languageId = kind,
+            kind = kind,
+            cursorLine = cursor?.line ?: 0,
+            cursorCol = cursor?.column ?: 0,
+        )
+    }
+
     fun openFile(path: String) {
         val s = _state.value
         val project = s.project ?: return
-        val existing = s.tabs.firstOrNull { it.path == path }
-        if (existing != null) {
+        if (s.tabs.any { it.path == path }) {
             selectTab(path)
             return
         }
         viewModelScope.launch {
-            val ext = path.substringAfterLast('.').lowercase()
-            val kind = Languages.byExtension[ext] ?: "txt"
-            val tab = EditorTab(
-                path = path,
-                text = "",
-                savedText = "",
-                languageId = kind,
-                kind = kind,
-            )
+            val cursor = _state.value.settings.projectSessions[project.projectId]?.cursorByPath?.get(path)
+            val tab = buildTabFromMirror(project, path, cursor) ?: return@launch
+            if (_state.value.project?.projectId != project.projectId) return@launch
             _state.update { st ->
-                st.copy(
-                    tabs = st.tabs + tab,
-                    activePath = path,
-                )
+                if (st.tabs.any { it.path == path }) st else st.copy(tabs = st.tabs + tab)
             }
             selectTab(path)
         }
@@ -657,17 +1187,23 @@ class MainViewModel(
             val next = if (expanded.contains(path)) expanded - path else expanded + path
             st.copy(expandedDirs = next)
         }
+        schedulePersistSession()
+    }
+
+    fun selectDirectory(path: String) {
+        _state.update { it.copy(selectedDir = path) }
     }
 
     fun revealDirectory(path: String) {
         _state.update { st ->
-            st.copy(expandedDirs = st.expandedDirs + path)
+            st.copy(expandedDirs = st.expandedDirs + path, selectedDir = path)
         }
+        schedulePersistSession()
     }
 
     fun refreshTree() {
         val project = _state.value.project ?: return
-        loadProjectFiles(project)
+        loadProjectFilesAsync(project)
     }
 
     fun openRenameDialog(path: String) {
@@ -680,25 +1216,63 @@ class MainViewModel(
 
     fun confirmDelete(path: String) {
         val project = _state.value.project ?: return
-        viewModelScope.launch {
-            val ok = repo.deleteLocal(project.projectId, path)
-            if (ok) {
-                _state.update { st ->
-                    st.copy(
-                        tabs = st.tabs.filter { it.path != path },
-                        activePath = if (st.activePath == path) null else st.activePath,
-                        files = st.files.filter { f -> f.path != path && !f.path.startsWith("$path/") },
-                    )
-                }
-            }
-        }
         closeOverlay()
+        val isDir = _state.value.files.firstOrNull { it.path == path }?.size == -1L
+        viewModelScope.launch {
+            val changed = syncer.hasRemoteChangesUnder(path)
+            if (changed == null) {
+                _state.update { it.copy(providerUnreachable = true) }
+                showMessage("Can't reach the project folder.")
+                return@launch
+            }
+            if (changed) {
+                showMessage("This item has changes not yet synced. Retry sync before deleting.")
+                return@launch
+            }
+            _state.value.tabs.filter { it.path == path || (isDir && it.path.startsWith("$path/")) }
+                .forEach { saveCoordinator.cancel(it.path) }
+            if (!repo.deleteRemote(project.projectId, project.uri, path)) {
+                _state.update { it.copy(providerUnreachable = true) }
+                showMessage("Couldn't delete from the project folder.")
+                return@launch
+            }
+            repo.deleteLocal(project.projectId, path)
+            syncer.forgetSnapshotPaths(listOf(path))
+            removePathFromState(path, includeChildren = isDir)
+            loadProjectFiles(project)
+        }
+    }
+
+    private fun removePathFromState(path: String, includeChildren: Boolean) {
+        _state.update { st ->
+            val matches: (String) -> Boolean = { p -> p == path || (includeChildren && p.startsWith("$path/")) }
+            val removedActive = st.activePath?.let(matches) == true
+            val tabs = st.tabs.filterNot { matches(it.path) }
+            val activePath = if (removedActive) tabs.firstOrNull()?.path else st.activePath
+            st.copy(
+                tabs = tabs,
+                activePath = activePath,
+                files = st.files.filterNot { matches(it.path) },
+                expandedDirs = st.expandedDirs.filterNot { matches(it) }.toSet(),
+                selectedDir = if (matches(st.selectedDir)) "" else st.selectedDir,
+            )
+        }
+        _state.value.activeTab?.let { loadTabIntoEditor(it) }
+        schedulePersistSession()
     }
 
     // --- Panels ---
 
     fun openBottomPanel(panel: Panel) {
-        _state.update { it.copy(activePanel = panel) }
+        _state.update { st ->
+            if (st.isWide) {
+                st.copy(sidebarTool = panel.toWideTool(), activePanel = null, drawerOpen = false)
+            } else if (panel == Panel.FILES) {
+                st.copy(drawerOpen = true, activePanel = null)
+            } else {
+                st.copy(activePanel = panel, drawerOpen = false)
+            }
+        }
     }
 
     fun closeBottomPanel() {
@@ -708,6 +1282,7 @@ class MainViewModel(
     fun attachEditor(controller: EditorController) {
         this.controller = controller
         controller.listener = editorListener
+        _state.value.activeTab?.let { loadTabIntoEditor(it) }
     }
 
     fun detachEditor(controller: EditorController) {
@@ -732,76 +1307,81 @@ class MainViewModel(
     }
 
     fun setSidebarTool(tool: WideTool?) {
-        _state.update { it.copy(sidebarTool = tool) }
+        _state.update { it.copy(sidebarTool = tool, activePanel = null, drawerOpen = false) }
     }
 
     // --- Find / Replace in File ---
 
     fun openFindInFile(replace: Boolean) {
         val tab = activeTab() ?: return
-        val text = controller?.editor?.text?.toString() ?: ""
-        _state.update { it.copy(
-            find = it.find.copy(
-                visible = true,
-                showReplace = replace,
-                query = "",
-                replacement = "",
-                matches = emptyList(),
-                currentIndex = -1,
+        val s = _state.value
+        _state.update {
+            it.copy(
+                find = it.find.copy(
+                    visible = true,
+                    showReplace = replace,
+                ),
             )
-        )}
+        }
+        if (s.find.query.isNotEmpty()) {
+            onFindQueryChanged(s.find.query)
+        } else {
+            _state.update {
+                it.copy(find = it.find.copy(matches = emptyList(), currentIndex = -1, invalidRegex = false))
+            }
+        }
     }
 
     fun onFindQueryChanged(query: String) {
         val s = _state.value
-        val text = controller?.editor?.text?.toString() ?: ""
-        val matches = TextSearch.findAll(text, query, caseSensitive = s.find.caseSensitive, regex = s.find.regex)
-        _state.update { it.copy(
-            find = s.find.copy(query = query, matches = matches, currentIndex = if (matches.isNotEmpty()) 0 else -1)
-        )}
-        if (matches.isNotEmpty()) findNext()
+        val text = controller?.editor?.text?.toString() ?: activeTab()?.text ?: ""
+        val invalidRegex = s.find.regex && query.isNotEmpty() && runCatching { Regex(query) }.isFailure
+        val matches = if (invalidRegex || query.isEmpty()) {
+            emptyList()
+        } else {
+            TextSearch.findAll(text, query, s.find.caseSensitive, s.find.regex)
+        }
+        val current = if (matches.isNotEmpty()) 0 else -1
+        _state.update {
+            it.copy(
+                find = it.find.copy(
+                    query = query,
+                    matches = matches,
+                    currentIndex = current,
+                    invalidRegex = invalidRegex,
+                ),
+            )
+        }
+        if (current >= 0) selectFindMatch(current)
+    }
+
+    private fun selectFindMatch(index: Int) {
+        val s = _state.value
+        val match = s.find.matches.getOrNull(index) ?: return
+        val c = controller ?: return
+        val text = c.editor.text.toString()
+        c.selectOffsets(text, match.start, match.end)
     }
 
     fun findNext() {
         val s = _state.value
         val matches = s.find.matches
         if (matches.isEmpty()) return
-        val next = (s.find.currentIndex + 1) % matches.size
-        val match = matches[next]
-        _state.update { it.copy(find = s.find.copy(currentIndex = next)) }
-        val tab = activeTab() ?: return
-        val c = controller ?: return
-        val text = c.editor.text.toString()
-        val (line, col) = lineColFor(text, match.start)
-        c.selectRange(line, col, line, col + (match.end - match.start))
+        val next = if (s.find.currentIndex < 0) 0 else (s.find.currentIndex + 1) % matches.size
+        _state.update { it.copy(find = it.find.copy(currentIndex = next)) }
+        selectFindMatch(next)
     }
 
     fun findPrevious() {
         val s = _state.value
         val matches = s.find.matches
         if (matches.isEmpty()) return
-        val prev = (s.find.currentIndex - 1 + matches.size) % matches.size
-        val match = matches[prev]
-        _state.update { it.copy(find = s.find.copy(currentIndex = prev)) }
-        val tab = activeTab() ?: return
-        val c = controller ?: return
-        val text = c.editor.text.toString()
-        val (line, col) = lineColFor(text, match.start)
-        c.selectRange(line, col, line, col + (match.end - match.start))
+        val prev = if (s.find.currentIndex < 0) matches.size - 1 else (s.find.currentIndex - 1 + matches.size) % matches.size
+        _state.update { it.copy(find = it.find.copy(currentIndex = prev)) }
+        selectFindMatch(prev)
     }
 
-    private fun lineColFor(text: String, pos: Int): Pair<Int, Int> {
-        var line = 0
-        var lineStart = 0
-        for (i in text.indices) {
-            if (text[i] == '\n') {
-                if (i >= pos) break
-                line++
-                lineStart = i + 1
-            }
-        }
-        return Pair(line, pos - lineStart)
-    }
+    private fun lineColFor(text: String, pos: Int): Pair<Int, Int> = TextSearch.offsetToLineCol(text, pos)
 
     fun closeFindInFile() {
         _state.update { it.copy(find = it.find.copy(visible = false)) }
@@ -814,28 +1394,48 @@ class MainViewModel(
     fun replaceCurrentMatch() {
         val s = _state.value
         val idx = s.find.currentIndex
-        if (idx < 0 || idx >= s.find.matches.size) return
-        val match = s.find.matches[idx]
+        if (idx !in s.find.matches.indices) return
         val tab = activeTab() ?: return
+        if (tab.readOnly) return
         val c = controller ?: return
+        val match = s.find.matches[idx]
         val text = c.editor.text.toString()
-        val newText = text.take(match.start) + s.find.replacement + text.substring(match.end)
-        c.editor.setText(newText)
+        val (sl, sc) = lineColFor(text, match.start)
+        val (el, ec) = lineColFor(text, match.end)
+        val replacement = s.find.replacement
+        val newText = text.substring(0, match.start) + replacement + text.substring(match.end)
+        val (nl, nc) = lineColFor(newText, match.start + replacement.length)
+        c.replaceRangeAndSelect(sl, sc, el, ec, replacement, nl, nc, clearSuggestionRefresh = true)
+        _state.update { st ->
+            st.copy(tabs = st.tabs.map { if (it.path == tab.path) it.copy(text = newText, cursorLine = nl, cursorCol = nc) else it })
+        }
+        saveCoordinator.schedule(tab.path, newText.length)
+        scheduleLint(tab.path, tab.kind, newText)
+        refreshStructure(tab.path)
         onFindQueryChanged(s.find.query)
     }
 
     fun replaceAllMatches() {
         val s = _state.value
         val tab = activeTab() ?: return
+        if (tab.readOnly) return
         val c = controller ?: return
+        if (s.find.query.isEmpty()) return
         val text = c.editor.text.toString()
-        var newText = text
-        var offset = 0
-        for (match in s.find.matches.reversed()) {
-            newText = newText.take(match.start + offset) + s.find.replacement + newText.substring(match.end + offset)
-            offset += s.find.replacement.length - (match.end - match.start)
+        val newText = TextSearch.replaceAll(text, s.find.query, s.find.replacement, s.find.caseSensitive, s.find.regex) ?: return
+        if (newText == text) {
+            onFindQueryChanged(s.find.query)
+            return
         }
-        c.editor.setText(newText)
+        val lastLine = text.count { it == '\n' }
+        val lastCol = text.substringAfterLast('\n').length
+        c.replaceRangeAndSelect(0, 0, lastLine, lastCol, newText, 0, 0, clearSuggestionRefresh = true)
+        _state.update { st ->
+            st.copy(tabs = st.tabs.map { if (it.path == tab.path) it.copy(text = newText, cursorLine = 0, cursorCol = 0) else it })
+        }
+        saveCoordinator.schedule(tab.path, newText.length)
+        scheduleLint(tab.path, tab.kind, newText)
+        refreshStructure(tab.path)
         onFindQueryChanged(s.find.query)
     }
 
@@ -860,34 +1460,144 @@ class MainViewModel(
 
     fun toggleComment() {
         val tab = activeTab() ?: return
+        if (tab.readOnly) return
         val c = controller ?: return
-        val text = c.editor.text
-        val lines = text.lines()
-        val lineIdx = tab.cursorLine.coerceIn(0, lines.size - 1)
-        val line = lines[lineIdx]
-        val trimmed = line.trimStart()
-        val indent = line.take(line.length - trimmed.length)
-        val commented = if (trimmed.startsWith("//")) trimmed.substring(2) else "// $trimmed"
-        val newLine = indent + commented
-        val newLines = lines.mapIndexed { i, l -> if (i == lineIdx) newLine else l }.joinToString("\n")
-        c.editor.setText(newLines)
-        c.selectRange(lineIdx, newLine.length, lineIdx, newLine.length)
+        val lines = c.lineTexts()
+        if (lines.isEmpty()) return
+        val selection = c.selectionContext()
+        val curLine = selection.first
+        val curCol = selection.second
+        val startLine = if (c.hasSelection()) minOf(c.selectionStartLine(), c.selectionEndLine()) else curLine
+        val endLine = if (c.hasSelection()) maxOf(c.selectionStartLine(), c.selectionEndLine()) else curLine
+        val edit = EditorTextOps.toggleComment(
+            lineCount = lines.size,
+            lineAt = { lines[it] },
+            startLine = startLine,
+            endLine = endLine,
+            kind = tab.kind,
+            cursorLine = curLine,
+            cursorCol = curCol,
+        ) ?: return
+        c.applyLineEdit(edit)
     }
 
     // --- Find in Files ---
 
     fun openFindInFiles(replace: Boolean) {
-        _state.update { it.copy(
-            findInFiles = it.findInFiles.copy(replaceMode = replace, results = emptyList(), searching = false)
-        )}
+        val s = _state.value
+        val goWide = s.isWide
+        _state.update {
+            it.copy(
+                findInFiles = it.findInFiles.copy(replaceMode = replace),
+                activePanel = if (goWide) null else Panel.SEARCH,
+                sidebarTool = if (goWide) WideTool.SEARCH else null,
+                drawerOpen = false,
+            )
+        }
+        val f = _state.value.findInFiles
+        if (f.query.isNotEmpty()) scheduleFindInFiles(0)
     }
 
     fun onFindInFilesQueryChanged(query: String) {
-        // Debounced search - implemented in SearchOverlays via the VM state
+        _state.update { it.copy(findInFiles = it.findInFiles.copy(query = query)) }
+        scheduleFindInFiles(250)
+    }
+
+    private fun scheduleFindInFiles(delayMs: Long) {
+        val f = _state.value.findInFiles
+        findInFilesJob?.cancel()
+        val invalidRegex = f.regex && f.query.isNotEmpty() && runCatching { Regex(f.query) }.isFailure
+        if (f.query.isEmpty() || invalidRegex) {
+            _state.update {
+                it.copy(findInFiles = it.findInFiles.copy(results = emptyList(), searching = false, searched = false, truncated = false))
+            }
+            return
+        }
+        val query = f.query
+        val caseSensitive = f.caseSensitive
+        val regex = f.regex
+        findInFilesJob = viewModelScope.launch {
+            if (delayMs > 0) delay(delayMs)
+            executeFindInFiles(query, caseSensitive, regex)
+        }
+    }
+
+    private suspend fun executeFindInFiles(query: String, caseSensitive: Boolean, regex: Boolean) {
+        val project = _state.value.project ?: return
+        _state.update {
+            it.copy(findInFiles = it.findInFiles.copy(results = emptyList(), searching = true, searched = false, truncated = false))
+        }
+        val collected: Pair<List<FileMatch>, Boolean> = withContext(Dispatchers.IO) {
+            val out = ArrayList<FileMatch>()
+            var truncated = false
+            val files = repo.listMirror(project.projectId).filter { it.size in 0..MAX_FIND_IN_FILES_FILE_BYTES }
+            for (file in files) {
+                if (!isActive) break
+                if (out.size >= MAX_FIND_IN_FILES_RESULTS) {
+                    truncated = true
+                    break
+                }
+                val read = repo.readLocal(project.projectId, file.path, MAX_FIND_IN_FILES_FILE_BYTES)
+                if (read.binary || read.tooLarge) continue
+                val text = read.text ?: continue
+                var lineNo = 0
+                for (line in text.lineSequence()) {
+                    lineNo++
+                    for (m in TextSearch.findAll(line, query, caseSensitive, regex)) {
+                        if (out.size >= MAX_FIND_IN_FILES_RESULTS) {
+                            truncated = true
+                            break
+                        }
+                        out.add(FileMatch(file.path, lineNo, line, m.start, m.end))
+                    }
+                    if (truncated) break
+                }
+            }
+            out to truncated
+        }
+        val cur = _state.value.findInFiles
+        if (cur.query != query || cur.caseSensitive != caseSensitive || cur.regex != regex) return
+        if (_state.value.project?.projectId != project.projectId) return
+        _state.update {
+            it.copy(
+                findInFiles = it.findInFiles.copy(
+                    results = collected.first,
+                    searching = false,
+                    searched = true,
+                    truncated = collected.second,
+                ),
+            )
+        }
     }
 
     fun openFindInFilesMatch(match: FileMatch) {
-        openFile(match.path)
+        val existing = _state.value.tabs.any { it.path == match.path }
+        if (existing) {
+            selectTab(match.path)
+            selectFileMatch(match)
+            return
+        }
+        val project = _state.value.project ?: return
+        viewModelScope.launch {
+            val tab = buildTabFromMirror(project, match.path, null) ?: return@launch
+            if (_state.value.project?.projectId != project.projectId) return@launch
+            _state.update { st ->
+                if (st.tabs.any { it.path == match.path }) st else st.copy(tabs = st.tabs + tab)
+            }
+            selectTab(match.path)
+            selectFileMatch(match)
+        }
+    }
+
+    private fun selectFileMatch(match: FileMatch) {
+        val c = controller ?: return
+        val text = c.editor.text.toString()
+        val lines = text.lines()
+        val lineIdx = (match.line - 1).coerceIn(0, (lines.size - 1).coerceAtLeast(0))
+        val line = lines.getOrElse(lineIdx) { "" }
+        val start = match.start.coerceIn(0, line.length)
+        val end = match.end.coerceIn(start, line.length)
+        c.selectRange(lineIdx, start, lineIdx, end)
     }
 
     fun onFindInFilesReplaceChanged(query: String) {
@@ -897,27 +1607,121 @@ class MainViewModel(
     fun toggleFindInFilesCase() {
         val s = _state.value
         _state.update { it.copy(findInFiles = s.findInFiles.copy(caseSensitive = !s.findInFiles.caseSensitive)) }
+        scheduleFindInFiles(0)
     }
 
     fun toggleFindInFilesRegex() {
         val s = _state.value
         _state.update { it.copy(findInFiles = s.findInFiles.copy(regex = !s.findInFiles.regex)) }
+        scheduleFindInFiles(0)
     }
 
     fun replaceAllInProject() {
-        // TODO: replace all matches in project
+        val state0 = _state.value
+        val project = state0.project ?: return
+        val f = state0.findInFiles
+        if (!f.replaceMode || f.query.isEmpty()) return
+        if (f.regex && runCatching { Regex(f.query) }.isFailure) {
+            showMessage("Invalid regular expression.")
+            return
+        }
+        findInFilesJob?.cancel()
+        findInFilesJob = viewModelScope.launch {
+            _state.update {
+                it.copy(findInFiles = it.findInFiles.copy(searching = true, searched = false, results = emptyList()))
+            }
+            var total = 0
+            var filesChanged = 0
+            try {
+                val mirrorFiles = repo.listMirror(project.projectId)
+                for (file in mirrorFiles) {
+                    if (!isActive) return@launch
+                    if (file.size == -1L || file.size > MAX_FIND_IN_FILES_FILE_BYTES) continue
+                    val tab = _state.value.tabs.firstOrNull { it.path == file.path }
+                    val original: String = if (tab != null && !tab.readOnly && tab.dirty) {
+                        tab.text
+                    } else {
+                        val read = repo.readLocal(project.projectId, file.path, MAX_FIND_IN_FILES_FILE_BYTES)
+                        if (read.binary || read.tooLarge) continue
+                        read.text ?: continue
+                    }
+                    val count = TextSearch.findAll(original, f.query, f.caseSensitive, f.regex).size
+                    if (count == 0) continue
+                    val replaced = TextSearch.replaceAll(original, f.query, f.replacement, f.caseSensitive, f.regex) ?: continue
+                    if (replaced == original) continue
+                    if (!repo.writeLocalText(project.projectId, file.path, replaced)) {
+                        showMessage("Couldn't write ${file.path} locally.")
+                        continue
+                    }
+                    syncer.enqueuePush(viewModelScope, file.path)
+                    applyReplacedText(file.path, replaced)
+                    total += count
+                    filesChanged++
+                }
+                _state.update { it.copy(pendingPushes = syncer.pendingPushCount()) }
+                if (total > 0) {
+                    showMessage("Replaced $total occurrence${if (total == 1) "" else "s"} in $filesChanged file${if (filesChanged == 1) "" else "s"}")
+                } else {
+                    showMessage("No matches to replace")
+                }
+                executeFindInFiles(f.query, f.caseSensitive, f.regex)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(findInFiles = it.findInFiles.copy(searching = false, searched = true)) }
+                showMessage("Replace failed: ${e.message}")
+            }
+        }
+    }
+
+    private fun applyReplacedText(path: String, newText: String) {
+        val tab = _state.value.tabs.firstOrNull { it.path == path } ?: return
+        if (tab.readOnly) return
+        saveCoordinator.cancel(path)
+        _state.update { st ->
+            st.copy(tabs = st.tabs.map { if (it.path == path) it.copy(text = newText, savedText = newText) else it })
+        }
+        if (_state.value.activePath == path) {
+            val c = controller ?: return
+            val lines = newText.lines()
+            val line = tab.cursorLine.coerceIn(0, (lines.size - 1).coerceAtLeast(0))
+            val col = tab.cursorCol.coerceIn(0, lines.getOrElse(line) { "" }.length)
+            c.replaceWholeTextSilently(newText, line, col)
+            scheduleLint(path, tab.kind, newText)
+            refreshStructure(path)
+        }
     }
 
     // --- Problems / Structure ---
 
     fun openProblem(diagnostic: LintDiagnostic) {
         val p = _state.value.lintPath ?: return
-        openFile(p)
+        openFileAt(p, diagnostic.line - 1, diagnostic.col - 1)
     }
 
     fun openSymbol(symbol: CodeSymbol) {
         val p = _state.value.structurePath ?: return
-        openFile(p)
+        openFileAt(p, symbol.line - 1, symbol.col - 1)
+    }
+
+    private fun openFileAt(path: String, line: Int, col: Int) {
+        val s = _state.value
+        val project = s.project ?: return
+        val targetLine = line.coerceAtLeast(0)
+        val targetCol = col.coerceAtLeast(0)
+        if (s.tabs.any { it.path == path }) {
+            selectTab(path)
+            controller?.selectRange(targetLine, targetCol, targetLine, targetCol)
+            return
+        }
+        viewModelScope.launch {
+            val tab = buildTabFromMirror(project, path, CursorPos(targetLine, targetCol)) ?: return@launch
+            if (_state.value.project?.projectId != project.projectId) return@launch
+            _state.update { st ->
+                if (st.tabs.any { it.path == path }) st else st.copy(tabs = st.tabs + tab)
+            }
+            selectTab(path)
+        }
     }
 
     // --- Settings / Overlays ---
@@ -947,38 +1751,28 @@ class MainViewModel(
 
     fun insertSnippet(snippet: String) {
         val tab = activeTab() ?: return
+        if (tab.readOnly) return
         val c = controller ?: return
-        val text = c.editor.text
-        val lines = text.lines()
-        val lineIdx = tab.cursorLine.coerceIn(0, lines.size - 1)
-        val line = lines[lineIdx]
-        val col = tab.cursorCol.coerceIn(0, line.length)
-        val newLine = line.take(col) + snippet + line.substring(col)
-        val newLines = lines.mapIndexed { i, l -> if (i == lineIdx) newLine else l }.joinToString("\n")
-        c.editor.setText(newLines)
-        c.selectRange(lineIdx, col + snippet.length, lineIdx, col + snippet.length)
+        c.insertAtCursor(snippet, snippet.length)
     }
 
     // --- Key Bar ---
 
     fun onKeyBarClick(key: KeyDef) {
-        val kind = activeTab()?.kind ?: return
-        toggleKeyBarKey(kind, key.label)
-        insertKeyBarKey(key.label)
-    }
-
-    private fun insertKeyBarKey(label: String) {
-        val tab = activeTab() ?: return
-        val c = controller ?: return
-        val text = c.editor.text
-        val lines = text.lines()
-        val lineIdx = tab.cursorLine.coerceIn(0, lines.size - 1)
-        val line = lines[lineIdx]
-        val col = tab.cursorCol.coerceIn(0, line.length)
-        val newLine = line.take(col) + label + line.substring(col)
-        val newLines = lines.mapIndexed { i, l -> if (i == lineIdx) newLine else l }.joinToString("\n")
-        c.editor.setText(newLines)
-        c.selectRange(lineIdx, col + label.length, lineIdx, col + label.length)
+        when (key.action) {
+            KeyAction.SHORTCUTS -> openShortcuts()
+            KeyAction.TAB -> handleTab()
+            KeyAction.UNDO -> controller?.undo()
+            KeyAction.REDO -> controller?.redo()
+            KeyAction.TOGGLE_COMMENT -> toggleComment()
+            KeyAction.INSERT -> {
+                val tab = activeTab() ?: return
+                if (tab.readOnly) return
+                val c = controller ?: return
+                val insert = key.insert ?: key.label
+                c.insertAtCursor(insert, key.cursorOffset.coerceIn(0, insert.length))
+            }
+        }
     }
 
     fun keyBarCustomizationKind(): String {
@@ -989,16 +1783,9 @@ class MainViewModel(
 
     fun insertCssAtCursor(css: String) {
         val tab = activeTab() ?: return
+        if (tab.readOnly) return
         val c = controller ?: return
-        val text = c.editor.text
-        val lines = text.lines()
-        val lineIdx = tab.cursorLine.coerceIn(0, lines.size - 1)
-        val line = lines[lineIdx]
-        val col = tab.cursorCol.coerceIn(0, line.length)
-        val newLine = line.take(col) + css + line.substring(col)
-        val newLines = lines.mapIndexed { i, l -> if (i == lineIdx) newLine else l }.joinToString("\n")
-        c.editor.setText(newLines)
-        c.selectRange(lineIdx, col + css.length, lineIdx, col + css.length)
+        c.insertAtCursor(css, css.length)
     }
 
     // --- Run / Terminal ---
@@ -1006,24 +1793,59 @@ class MainViewModel(
     val availableEngines: List<RunEngine>
         get() = runCoordinator.availableEngines
 
+    fun canRunFile(path: String): Boolean {
+        val ext = path.substringAfterLast('.', "").lowercase()
+        if (ext.isEmpty()) return false
+        val engine = runCoordinator.engineRouter.engineFor(path) ?: return false
+        return engine.isAvailable && ext in engine.extensions
+    }
+
     fun setActiveTerminal(id: String) {
         _state.update { it.copy(activeTerminalId = id) }
     }
 
     fun sendTerminalInput(id: String, text: String) {
-        viewModelScope.launch { terminalEngine.stdin(text) }
+        val session = _state.value.terminalSessions.firstOrNull { it.id == id }
+            ?: terminalEngine.getSession(id)
+            ?: return
+        session.send(text)
     }
 
     fun removeTerminalSession(id: String) {
-        _state.update { it.copy(terminalSessions = it.terminalSessions.filter { it.id != id }) }
+        terminalJobs.remove(id)?.cancel()
         terminalEngine.removeSession(id)
+        _state.update { st ->
+            val remaining = st.terminalSessions.filter { it.id != id }
+            st.copy(
+                terminalSessions = remaining,
+                activeTerminalId = if (st.activeTerminalId == id) remaining.lastOrNull()?.id else st.activeTerminalId,
+                terminalOutput = st.terminalOutput - id,
+                terminalRunning = st.terminalRunning - id,
+            )
+        }
     }
 
     fun runRequested() {
-        val tab = activeTab() ?: return
-        val code = controller?.editor?.text?.toString() ?: ""
+        val s = _state.value
+        val tab = s.activeTab
+        if (tab == null) {
+            showMessage("Open a file to run.")
+            return
+        }
+        if (tab.readOnly) {
+            showMessage("This file is read-only.")
+            return
+        }
+        val ext = tab.path.substringAfterLast('.', "").lowercase()
+        if (!canRunFile(tab.path)) {
+            showMessage(if (ext.isEmpty()) "This file type can't be run." else "No run engine available for .$ext files.")
+            return
+        }
         viewModelScope.launch {
-            runCoordinator.run(tab.path, code)
+            savePathNow(tab.path)
+            val code = controller?.editor?.text?.toString() ?: tab.text
+            val session = runCoordinator.run(tab.path, code)
+            if (session == null) showMessage("No run engine available for this file.")
         }
     }
 
@@ -1032,7 +1854,8 @@ class MainViewModel(
     }
 
     fun clearRun() {
-        _state.update { it.copy(runOutput = emptyList()) }
+        runCoordinator.clear()
+        _state.update { it.copy(runSession = null, runOutput = emptyList()) }
     }
 
     fun stdinRun(text: String) {
@@ -1041,24 +1864,149 @@ class MainViewModel(
 
     fun createTerminalSession(name: String, dir: String) {
         val session = terminalEngine.createSession(viewModelScope, name, dir)
-        _state.update { it.copy(
-            terminalSessions = it.terminalSessions + TerminalSession(id = session.id, name = session.name, workingDir = session.workingDir),
-            activeTerminalId = session.id,
-        )}
+        if (session == null) {
+            showMessage("Could not start terminal session.")
+            return
+        }
+        _state.update {
+            it.copy(
+                terminalSessions = it.terminalSessions.filter { s -> s.id != session.id } + session,
+                activeTerminalId = session.id,
+                terminalRunning = it.terminalRunning + (session.id to session.isRunning),
+            )
+        }
+        terminalJobs.remove(session.id)?.cancel()
+        terminalJobs[session.id] = viewModelScope.launch {
+            launch {
+                session.running.collect { running ->
+                    _state.update { st ->
+                        st.copy(terminalRunning = st.terminalRunning + (session.id to running))
+                    }
+                }
+            }
+            session.output.collect { line ->
+                _state.update { st ->
+                    val existing = st.terminalOutput[session.id].orEmpty()
+                    st.copy(terminalOutput = st.terminalOutput + (session.id to (existing + line.text).takeLast(500)))
+                }
+            }
+        }
     }
 
     // --- Sync / Provider ---
 
     fun resolveConflict(resolution: ConflictResolution) {
-        _state.update { it.copy(conflict = null) }
+        val s = _state.value
+        val conflict = s.conflict ?: return
+        val project = s.project ?: return
+        val path = conflict.path
+        val fp = conflictFingerprint
+        val copyPath = conflict.newPath ?: ConflictResolver.conflictCopyPath(path)
+        viewModelScope.launch {
+            when (resolution) {
+                ConflictResolution.CANCEL -> {
+                    if (fp != null) dismissedRemote[path] = fp
+                    _state.update { it.copy(conflict = null) }
+                    conflictFingerprint = null
+                }
+                ConflictResolution.KEEP_MINE, ConflictResolution.APPLY_MOVE -> {
+                    val tab = _state.value.tabs.firstOrNull { it.path == path }
+                    if (tab != null && !tab.readOnly) {
+                        saveCoordinator.cancel(path)
+                        if (syncer.saveMirror(path, tab.text)) {
+                            syncer.enqueuePush(viewModelScope, path)
+                            _state.update { st ->
+                                st.copy(
+                                    tabs = st.tabs.map { if (it.path == path) it.copy(savedText = tab.text) else it },
+                                    conflict = null,
+                                    pendingPushes = syncer.pendingPushCount(),
+                                )
+                            }
+                        } else {
+                            showMessage("Could not save local copy.")
+                            _state.update { it.copy(conflict = null) }
+                        }
+                    } else {
+                        syncer.enqueuePush(viewModelScope, path)
+                        _state.update { it.copy(conflict = null, pendingPushes = syncer.pendingPushCount()) }
+                    }
+                    conflictFingerprint = null
+                }
+                ConflictResolution.USE_EXTERNAL, ConflictResolution.CANCEL_MOVE -> {
+                    if (conflict.remoteDeleted) {
+                        repo.deleteLocal(project.projectId, path)
+                        syncer.forgetSnapshotPaths(listOf(path))
+                        removePathFromState(path, includeChildren = false)
+                    } else {
+                        val read = syncer.pullRemote(path)
+                        if (read == null) {
+                            _state.update { it.copy(providerUnreachable = true) }
+                            showMessage("Can't reach the project folder.")
+                        } else {
+                            val remoteText = ProjectRepository.decodeTextOrNull(read.bytes)
+                            applyRemoteText(path, remoteText)
+                        }
+                    }
+                    loadProjectFiles(project)
+                    _state.update { it.copy(conflict = null) }
+                    conflictFingerprint = null
+                }
+                ConflictResolution.SAVE_BOTH -> {
+                    val localText = _state.value.tabs.firstOrNull { it.path == path }?.text
+                        ?: repo.readLocal(project.projectId, path).text
+                    if (localText != null) {
+                        if (!syncer.copyToNewFile(path, copyPath, localText, viewModelScope)) {
+                            showMessage("Couldn't save a copy as $copyPath.")
+                        }
+                    }
+                    if (conflict.remoteDeleted) {
+                        repo.deleteLocal(project.projectId, path)
+                        syncer.forgetSnapshotPaths(listOf(path))
+                        removePathFromState(path, includeChildren = false)
+                    } else {
+                        val read = syncer.pullRemote(path)
+                        if (read == null) {
+                            _state.update { it.copy(providerUnreachable = true) }
+                            showMessage("Can't reach the project folder.")
+                        } else {
+                            applyRemoteText(path, ProjectRepository.decodeTextOrNull(read.bytes))
+                        }
+                    }
+                    loadProjectFiles(project)
+                    _state.update { it.copy(conflict = null) }
+                    conflictFingerprint = null
+                    showMessage("Saved local changes as $copyPath")
+                }
+                ConflictResolution.DELETE_ANYWAY -> {
+                    if (!repo.deleteRemote(project.projectId, project.uri, path)) {
+                        _state.update { it.copy(providerUnreachable = true) }
+                        showMessage("Can't reach the project folder.")
+                    } else {
+                        repo.deleteLocal(project.projectId, path)
+                        syncer.forgetSnapshotPaths(listOf(path))
+                        removePathFromState(path, includeChildren = false)
+                        loadProjectFiles(project)
+                    }
+                    _state.update { it.copy(conflict = null) }
+                    conflictFingerprint = null
+                }
+            }
+            _state.update { it.copy(pendingPushes = syncer.pendingPushCount()) }
+        }
     }
 
     fun retryFailedPushes() {
-        viewModelScope.launch { syncer.retryFailed(viewModelScope) }
+        viewModelScope.launch {
+            syncer.retryFailed(viewModelScope)
+            _state.update { it.copy(pendingPushes = syncer.pendingPushCount()) }
+        }
     }
 
     fun retryProvider() {
-        // No-op: provider retry not yet implemented
+        if (_state.value.project == null) return
+        pollJob?.cancel()
+        pollJob = null
+        startPolling()
     }
 
     fun reopenFolderPicker() {
@@ -1071,6 +2019,7 @@ class MainViewModel(
     )
 
     // --- Internal ---
+
     fun setTheme(mode: ThemeMode) {
         viewModelScope.launch { settingsRepo.setTheme(mode) }
     }
@@ -1109,13 +2058,13 @@ class MainViewModel(
     }
 
     fun toggleKeyBarKey(kind: String, key: String) {
-        val current = _state.value.settings.keyBarByLanguage[kind] ?: emptyList()
-        val newList = if (key in current) current.filter { it != key } else current + key
-        _state.update { it.copy(settings = it.settings.copy(keyBarByLanguage = it.settings.keyBarByLanguage + (kind to newList))) }
+        val current = _state.value.settings.keyBarByLanguage
+        val next = KeyBarConfig.toggleKey(current, kind, key)[kind] ?: return
+        viewModelScope.launch { settingsRepo.setKeyBar(kind, next) }
     }
 
     fun resetKeyBar(kind: String) {
-        _state.update { it.copy(settings = it.settings.copy(keyBarByLanguage = it.settings.keyBarByLanguage - kind)) }
+        viewModelScope.launch { settingsRepo.resetKeyBar(kind) }
     }
 
     fun visibleKeyBarKeys(kind: String): List<KeyDef> {
@@ -1128,11 +2077,187 @@ class MainViewModel(
         return Abbreviations.templatesByKind[kind].orEmpty().entries.take(12).map { it.key to it.value }
     }
 
+    private fun paletteFor(settings: AppSettings): PocketColorScheme.Palette =
+        if (settings.theme == ThemeMode.DARCULA) PocketColorScheme.Palette.DARK else PocketColorScheme.Palette.LIGHT
+
+    private fun applySettingsToActiveController() {
+        val s = _state.value
+        val c = controller ?: return
+        val tab = s.activeTab ?: return
+        c.refreshPresentation(tab.kind, paletteFor(s.settings), s.settings)
+    }
+
+    private fun applyRemoteText(path: String, text: String?) {
+        if (text == null) return
+        saveCoordinator.cancel(path)
+        _state.update { st ->
+            st.copy(
+                tabs = st.tabs.map {
+                    if (it.path == path) it.copy(text = text, savedText = text) else it
+                },
+            )
+        }
+        val tab = _state.value.tabs.firstOrNull { it.path == path } ?: return
+        if (_state.value.activePath == path) {
+            loadTabIntoEditor(tab)
+            scheduleLint(path, tab.kind, text)
+            refreshStructure(path)
+        }
+    }
+
+    private fun schedulePersistSession() {
+        sessionJob?.cancel()
+        sessionJob = viewModelScope.launch {
+            delay(400)
+            persistSessionNow()
+        }
+    }
+
+    private suspend fun persistSessionNow() {
+        val s = _state.value
+        val p = s.project ?: return
+        val tab = s.activeTab
+        if (tab != null) {
+            settingsRepo.saveCursor(p.projectId, tab.path, CursorPos(tab.cursorLine, tab.cursorCol))
+        }
+        val cursors = s.tabs.associate { it.path to CursorPos(it.cursorLine, it.cursorCol) }
+        settingsRepo.saveSession(
+            p.projectId,
+            ProjectSession(
+                openTabs = s.tabs.map { it.path },
+                activeFile = s.activePath,
+                cursorByPath = cursors,
+                expandedDirs = s.expandedDirs.toList(),
+            ),
+        )
+    }
+
+    private fun showMessage(text: String?) {
+        messageJob?.cancel()
+        _state.update { it.copy(message = text) }
+        if (text != null) {
+            messageJob = viewModelScope.launch {
+                delay(4000)
+                _state.update { if (it.message == text) it.copy(message = null) else it }
+            }
+        }
+    }
+
     private fun startPolling() {
         pollJob?.cancel()
+        pollJob = null
+        if (!appForeground) return
         pollJob = viewModelScope.launch {
             while (isActive && appForeground) {
-                delay(3000)
+                runPollOnce()
+                delay(POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private suspend fun runPollOnce() {
+        try {
+            val s = _state.value
+            val project = s.project ?: return
+            if (syncer.project?.id != project.projectId) return
+            val localStates = HashMap<String, LocalState>()
+            for (tab in s.tabs) {
+                if (tab.readOnly) continue
+                val local = when {
+                    tab.dirty -> LocalState.DIRTY
+                    tab.path in syncer.pendingPaths() -> LocalState.PENDING_PUSH
+                    else -> LocalState.CLEAN
+                }
+                if (local != LocalState.CLEAN) localStates[tab.path] = local
+            }
+            for (path in syncer.pendingPaths()) {
+                if (path !in localStates) localStates[path] = LocalState.PENDING_PUSH
+            }
+            when (val outcome = syncer.poll(localStates)) {
+                WorkspaceSyncer.PollOutcome.NoProject -> Unit
+                WorkspaceSyncer.PollOutcome.Unreachable -> {
+                    _state.update { it.copy(providerUnreachable = true) }
+                }
+                is WorkspaceSyncer.PollOutcome.Ok -> {
+                    _state.update { it.copy(providerUnreachable = false) }
+                    for (delta in outcome.deltas) {
+                        if (!currentCoroutineContext().isActive) break
+                        if (syncer.project?.id != project.projectId) break
+                        if (_state.value.project?.projectId != project.projectId) break
+                        handleDelta(project, delta)
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update { it.copy(providerUnreachable = true) }
+        }
+    }
+
+    private suspend fun handleDelta(project: OpenedProject, delta: WorkspaceSyncer.RemoteDelta) {
+        val decision = delta.decision
+        if (decision is ConflictDecision.Nothing) return
+        when (decision) {
+            ConflictDecision.Nothing -> Unit
+            ConflictDecision.ProviderError -> {
+                _state.update { it.copy(providerUnreachable = true) }
+            }
+            ConflictDecision.PullRemote -> {
+                val read = syncer.pullRemote(delta.path)
+                if (read == null) {
+                    _state.update { it.copy(providerUnreachable = true) }
+                    return
+                }
+                val remoteText = ProjectRepository.decodeTextOrNull(read.bytes)
+                applyRemoteText(delta.path, remoteText)
+                loadProjectFiles(project)
+            }
+            ConflictDecision.DeleteLocal -> {
+                repo.deleteLocal(project.projectId, delta.path)
+                syncer.forgetSnapshotPaths(listOf(delta.path))
+                removePathFromState(delta.path, includeChildren = false)
+                loadProjectFiles(project)
+            }
+            is ConflictDecision.Conflict -> {
+                val fp = RemoteFingerprint(
+                    state = delta.remote,
+                    size = delta.meta?.size ?: -1L,
+                    mtime = delta.meta?.mtime ?: -1L,
+                )
+                if (dismissedRemote[delta.path] == fp) return
+                if (_state.value.conflict != null) return
+                if (conflictFingerprint == fp && _state.value.conflict?.path == delta.path) return
+                val remoteDeleted = delta.remote == RemoteState.DELETED
+                val kind = when (delta.local) {
+                    LocalState.MOVED -> ConflictKind.MOVE
+                    else -> if (remoteDeleted) ConflictKind.DELETE else ConflictKind.EDIT
+                }
+                val title = when (kind) {
+                    ConflictKind.DELETE -> "Remote file deleted"
+                    ConflictKind.MOVE -> "Move conflict"
+                    ConflictKind.EDIT -> "File changed externally"
+                }
+                val message = when {
+                    remoteDeleted -> "This file was deleted from the project folder but has local changes here."
+                    delta.local == LocalState.DIRTY -> "This file has unsaved edits and also changed in the project folder."
+                    delta.local == LocalState.PENDING_DELETE -> "This file was deleted here but changed in the project folder."
+                    else -> "This file changed both locally and in the project folder."
+                }
+                conflictFingerprint = fp
+                _state.update {
+                    it.copy(
+                        conflict = ConflictUi(
+                            kind = kind,
+                            path = delta.path,
+                            decision = decision,
+                            remoteDeleted = remoteDeleted,
+                            newPath = ConflictResolver.conflictCopyPath(delta.path),
+                            title = title,
+                            message = message,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -1169,15 +2294,19 @@ class MainViewModel(
             val nextLine = lines.elementAtOrElse(lineIdx + 1) { null }
             val sug = InlineSuggestions.suggest(lineText, tab.cursorCol, tab.kind, nextLine)
             if (sug != null) {
-                _state.update { it.copy(suggestion = SuggestionUi(
-                    path = tab.path,
-                    line = lineIdx,
-                    from = sug.from,
-                    to = sug.to,
-                    text = sug.text,
-                    cursorOffset = sug.cursorOffset,
-                    preview = sug.text.take(30),
-                ))}
+                _state.update {
+                    it.copy(
+                        suggestion = SuggestionUi(
+                            path = tab.path,
+                            line = lineIdx,
+                            from = sug.from,
+                            to = sug.to,
+                            text = sug.text,
+                            cursorOffset = sug.cursorOffset,
+                            preview = sug.text.take(30),
+                        ),
+                    )
+                }
             } else {
                 _state.update { it.copy(suggestion = null) }
             }
@@ -1186,11 +2315,21 @@ class MainViewModel(
 
     override fun onCleared() {
         pollJob?.cancel()
-        saveCoordinator.cancelAll()
+        suggestionJob?.cancel()
+        findJob?.cancel()
+        findInFilesJob?.cancel()
+        sessionJob?.cancel()
+        messageJob?.cancel()
         lintJob?.cancel()
         completionJob?.cancel()
         structureJob?.cancel()
-        suggestionJob?.cancel()
+        terminalJobs.values.forEach { it.cancel() }
+        terminalJobs.clear()
+        saveCoordinator.cancelAll()
+        syncer.detach()
+        runCoordinator.dispose()
+        terminalEngine.stopAllSessions()
+        controller?.dispose()
         controller = null
         super.onCleared()
     }
@@ -1198,6 +2337,7 @@ class MainViewModel(
     companion object {
         const val POLL_INTERVAL_MS = 3000L
         const val MAX_FIND_IN_FILES_RESULTS = 300
+        const val MAX_FIND_IN_FILES_FILE_BYTES = 600L * 1024L
 
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {

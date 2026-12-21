@@ -102,7 +102,7 @@ fun PocketRoot(vm: MainViewModel) {
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
-        if (uri != null) vm.openProject(uri)
+        vm.onFolderPicked(uri)
     }
     LaunchedEffect(Unit) {
         vm.folderPickerRequests.collect {
@@ -114,7 +114,8 @@ fun PocketRoot(vm: MainViewModel) {
         state.conflict != null ||
         state.find.visible ||
         state.drawerOpen ||
-        state.activePanel != null
+        state.activePanel != null ||
+        state.sidebarTool != null
     BackHandler(enabled = consumesBack) { vm.handleEscape() }
 
     PocketTheme(mode = state.settings.theme, largeText = state.settings.largeText) {
@@ -123,8 +124,7 @@ fun PocketRoot(vm: MainViewModel) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(colors.bg)
-                .statusBarsPadding(),
+                .background(colors.bg),
         ) {
             if (state.project == null) {
                 WelcomePane(vm, state)
@@ -145,6 +145,7 @@ private fun WelcomePane(vm: MainViewModel, state: MainUiState) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
         PocketBanners(vm, state)
@@ -419,7 +420,7 @@ private fun sheetTitle(panel: Panel): String = when (panel) {
 @Composable
 private fun OverlayHost(vm: MainViewModel, state: MainUiState) {
     when (val overlay = state.overlay) {
-        Overlay.QuickOpen -> QuickOpenOverlay(vm)
+        Overlay.QuickOpen -> QuickOpenOverlay(vm, state)
         Overlay.SearchEverywhere -> SearchEverywhereOverlay(vm, state)
         Overlay.GoToLine -> GoToLineOverlay(vm, state)
         Overlay.Shortcuts -> ShortcutsOverlay(vm, state)

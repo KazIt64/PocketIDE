@@ -2,44 +2,43 @@ package com.pocketcode.app.data.workspace.terminal
 
 import android.content.Context
 import com.pocketcode.app.data.workspace.run.*
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 
 /**
- * Terminal engine — provides a shell terminal for interactive command execution.
+ * Terminal engine — provides shell terminal sessions for interactive command execution.
  *
- * Unlike other run engines that execute a single file and exit, the terminal
- * keeps a shell process alive for interactive use (cd, ls, cat, git, etc.).
+ * Unlike other run engines that execute a single file and exit, terminals
+ * keep a shell process alive for interactive use (cd, ls, cat, git, etc.).
  *
- * Until the Termux terminal-emulator/terminal-view dependency is added,
- * this uses a fallback PTY via ProcessBuilder, which works for simple
- * commands but not full-screen terminal apps (vim, htop, etc.).
+ * The fallback uses a ProcessBuilder-backed stream pair, which works for
+ * non-interactive shell commands but not full-screen terminal apps.
  */
-class TerminalEngine(private val context: Context) : UnavailableEngine(
-    EngineId.TERMINAL,
-    "Terminal not available — Termux terminal-emulator/terminal-view not added.\n" +
-        "To enable:\n" +
-        "  1. Add Termux terminal-emulator + terminal-view (Apache-2.0) as dependency\n" +
-        "  2. Or vendor the two modules from Termux repo\n" +
-        "  3. Register in RunCoordinator.registerEngines()",
-    extensions = emptyList(),
-) {
+class TerminalEngine(private val context: Context) : RunEngine {
 
-    override val isAvailable: Boolean = true // Fallback PTY is available
-    override val unavailableReason: String = "Terminal not available — Termux terminal-emulator/terminal-view not added"
+    override val id: EngineId = EngineId.TERMINAL
+    override val isAvailable: Boolean = true
+    override val unavailableReason: String? = null
+    override val extensions: List<String> = emptyList()
+
+    private val _output = MutableSharedFlow<RunLine>(extraBufferCapacity = 64, replay = 50)
+    override val output: SharedFlow<RunLine> = _output
+    private val _state = MutableSharedFlow<RunSessionState>(extraBufferCapacity = 8, replay = 1)
+    override val state: SharedFlow<RunSessionState> = _state
 
     private val repository = TerminalRepository()
 
     /** All terminal sessions. */
     val sessions: List<TerminalSession> get() = repository.all
 
-    /** Create a new terminal session. */
+    /** Create and start a new terminal session, or null if the shell failed to launch. */
     fun createSession(
-        scope: kotlinx.coroutines.CoroutineScope,
+        scope: CoroutineScope,
         name: String,
         workingDir: String,
         shell: String = "/system/bin/sh",
-    ): TerminalSession {
+    ): TerminalSession? {
         return repository.create(scope, name, workingDir, shell)
     }
 
@@ -60,13 +59,14 @@ class TerminalEngine(private val context: Context) : UnavailableEngine(
     }
 
     override suspend fun run(path: String, code: String): RunSession {
-        err("Terminal is interactive — use createSession() instead of run()")
+        val message = "Terminal is interactive — create a terminal session instead of running a file"
+        _output.tryEmit(RunLine(RunStream.STDERR, message))
         return RunSession(
             id = "terminal-${System.currentTimeMillis()}",
             engineId = EngineId.TERMINAL,
             path = path,
             state = RunSessionState.ERROR,
-            lines = listOf(RunLine(RunStream.STDERR, "Terminal is interactive — create a session instead")),
+            lines = listOf(RunLine(RunStream.STDERR, message)),
             exitCode = -1,
             startedAtMs = System.currentTimeMillis(),
             finishedAtMs = System.currentTimeMillis(),
@@ -75,6 +75,11 @@ class TerminalEngine(private val context: Context) : UnavailableEngine(
 
     override suspend fun stdin(text: String) = Unit
     override suspend fun stop() = Unit
+
+    override fun clear() {
+        _output.tryEmit(RunLine(RunStream.SYSTEM, "[console cleared]"))
+    }
+
     override fun dispose() {
         repository.stopAll()
     }

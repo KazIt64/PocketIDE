@@ -3,9 +3,12 @@ package com.pocketcode.app.data.workspace.terminal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * A single terminal session: a PTY process with input/output streams.
@@ -27,9 +30,15 @@ data class TerminalSession(
         onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.SUSPEND,
     )
 
+    private val _running = MutableStateFlow(false)
+
+    /** Observable running state for the terminal UI. */
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+
     /** Whether the session's process is running. */
-    var isRunning: Boolean = false
-        private set
+    var isRunning: Boolean
+        get() = _running.value
+        private set(value) { _running.value = value }
 
     /** The PTY process, or null if not started. */
     var pty: Pty? = null
@@ -46,15 +55,21 @@ data class TerminalSession(
         if (!pty.launch()) return false
         this.pty = pty
         isRunning = true
-        readerJob = scope.launch {
-            while (isRunning) {
-                val line = pty.readLine()
-                if (line == null) break
-                output.tryEmit(TerminalLine(TerminalStream.STDOUT, line))
+        readerJob = scope.launch(Dispatchers.IO) {
+            try {
+                while (isRunning) {
+                    val line = pty.readLine() ?: break
+                    output.tryEmit(TerminalLine(TerminalStream.STDOUT, line))
+                }
+            } catch (_: java.io.IOException) {
+                // Stream closed while stopping.
+            } finally {
+                val wasRunning = isRunning
+                isRunning = false
+                if (wasRunning) {
+                    output.tryEmit(TerminalLine(TerminalStream.SYSTEM, "[shell exited]"))
+                }
             }
-            // Process ended
-            isRunning = false
-            output.tryEmit(TerminalLine(TerminalStream.SYSTEM, "[shell exited]"))
         }
         return true
     }
@@ -68,6 +83,7 @@ data class TerminalSession(
     fun stop() {
         isRunning = false
         readerJob?.cancel()
+        readerJob = null
         pty?.destroyForcibly()
         pty = null
     }
@@ -105,12 +121,12 @@ class TerminalRepository {
     /** Find the most recently created session. */
     fun mostRecent(): TerminalSession? = sessions.values.lastOrNull()
 
-    /** Create a new session. */
-    fun create(scope: CoroutineScope, name: String, workingDir: String, shell: String = "/system/bin/sh"): TerminalSession {
+    /** Create and start a new session, or null if the shell process failed to launch. */
+    fun create(scope: CoroutineScope, name: String, workingDir: String, shell: String = "/system/bin/sh"): TerminalSession? {
         val id = "term-$nextId"
         nextId++
         val session = TerminalSession(id, name, workingDir, shell)
-        session.start(scope)
+        if (!session.start(scope)) return null
         sessions[id] = session
         return session
     }

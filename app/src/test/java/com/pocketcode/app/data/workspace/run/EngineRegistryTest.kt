@@ -18,7 +18,7 @@ class EngineRegistryTest {
         assertEquals(EngineId.SQL, LanguageMapping.engineFor("sqlite"))
         assertEquals(EngineId.LUA, LanguageMapping.engineFor("lua"))
         assertEquals(EngineId.JAVA, LanguageMapping.engineFor("java"))
-        assertEquals(EngineId.JAVA, LanguageMapping.engineFor("kt"))
+        assertNull(LanguageMapping.engineFor("kt"))
     }
 
     @Test
@@ -36,7 +36,7 @@ class EngineRegistryTest {
         assertTrue("sql in ext", "sql" in ext)
         assertTrue("lua in ext", "lua" in ext)
         assertTrue("java in ext", "java" in ext)
-        assertTrue("kt in ext", "kt" in ext)
+        assertTrue("kt not in ext", "kt" !in ext)
     }
 
     @Test

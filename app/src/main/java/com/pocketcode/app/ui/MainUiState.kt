@@ -159,6 +159,8 @@ data class MainUiState(
     val runOutput: List<RunLine> = emptyList(),
     val terminalSessions: List<TerminalSession> = emptyList(),
     val activeTerminalId: String? = null,
+    val terminalOutput: Map<String, List<String>> = emptyMap(),
+    val terminalRunning: Map<String, Boolean> = emptyMap(),
     val completionItems: List<CompletionItem> = emptyList(),
     val completionPrefix: String = "",
     val completionLine: Int = 0,

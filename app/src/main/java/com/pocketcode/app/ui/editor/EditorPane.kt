@@ -80,7 +80,10 @@ private fun SoraEditorHost(vm: MainViewModel, modifier: Modifier = Modifier) {
         },
         update = { },
         onRelease = {
-            holder[0]?.let { controller -> vm.detachEditor(controller) }
+            holder[0]?.let { controller ->
+                vm.detachEditor(controller)
+                controller.dispose()
+            }
             holder[0] = null
         },
     )

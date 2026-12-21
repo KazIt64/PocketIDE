@@ -69,7 +69,9 @@ fun PocketWideRail(vm: MainViewModel, state: MainUiState) {
                     icon = entry.icon,
                     label = entry.tool.title,
                     selected = state.sidebarTool == entry.tool,
-                    onClick = { vm.setSidebarTool(entry.tool) },
+                    onClick = {
+                        vm.setSidebarTool(if (state.sidebarTool == entry.tool) null else entry.tool)
+                    },
                 )
             }
             Spacer(Modifier.weight(1f))
@@ -184,7 +186,7 @@ fun PocketSidebar(
                 PocketIconButton(
                     icon = PocketIcons.Close,
                     contentDescription = "Close ${tool.title}",
-                    onClick = { vm.setSidebarTool(tool) },
+                    onClick = { vm.setSidebarTool(null) },
                     size = 40.dp,
                     iconSize = 16.dp,
                 )

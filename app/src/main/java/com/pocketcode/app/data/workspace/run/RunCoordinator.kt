@@ -10,8 +10,8 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,7 +31,7 @@ class RunCoordinator(
     private val registry = EngineRegistry()
     private val router = EngineRouter(registry)
     private val scope = CoroutineScope(
-        Dispatchers.Default + CoroutineExceptionHandler { _, e ->
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e ->
             val current = _session.value
             if (current != null) {
                 _session.value = current.copy(state = RunSessionState.ERROR)
@@ -45,6 +45,8 @@ class RunCoordinator(
 
     private val _output = MutableStateFlow<List<RunLine>>(emptyList())
     val output: StateFlow<List<RunLine>> = _output.asStateFlow()
+
+    private val mirrorJobs = ArrayList<Job>()
 
     /** Register all available engines. */
     fun registerEngines() {
@@ -69,6 +71,11 @@ class RunCoordinator(
     /** Router used to pick an engine for a path. */
     val engineRouter: EngineRouter get() = router
 
+    private fun cancelMirrorJobs() {
+        mirrorJobs.forEach { it.cancel() }
+        mirrorJobs.clear()
+    }
+
     /**
      * Run [path] with [code] using the best available engine.
      * Returns the [RunSession], or null if no engine supports the file.
@@ -79,18 +86,27 @@ class RunCoordinator(
             engine.run(path, code) // emits the unavailable error
             return null
         }
+        cancelMirrorJobs()
+        _output.value = emptyList()
         val session = engine.run(path, code)
         _session.value = session
-        // Mirror engine output into the UI state flow.
-        scope.launch {
+        _output.value = session.lines
+        val finishedAt = System.currentTimeMillis()
+        // Keep mirroring late emissions (async engines), but ignore the
+        // SharedFlow replay of lines that are already in [session].
+        mirrorJobs += scope.launch {
             engine.output.collect { line ->
-                _output.value = _output.value + line
+                if (line.timestampMs > finishedAt) {
+                    _output.value = _output.value + line
+                }
             }
         }
-        // Mirror engine state changes.
-        scope.launch {
+        mirrorJobs += scope.launch {
             engine.state.collect { st ->
-                _session.value = _session.value?.copy(state = st) ?: session.copy(state = st)
+                val current = _session.value
+                if (current != null && current.engineId == engine.id) {
+                    _session.value = current.copy(state = st)
+                }
             }
         }
         return session
@@ -110,16 +126,19 @@ class RunCoordinator(
         val engineId = _session.value?.engineId ?: return
         registry.get(engineId)?.stop()
         _session.value = _session.value?.copy(state = RunSessionState.STOPPED)
+        cancelMirrorJobs()
     }
 
-    /** Clear output. */
+    /** Clear output and the current session. */
     fun clear() {
+        cancelMirrorJobs()
         _output.value = emptyList()
-        _session.value?.let { registry.get(it.engineId)?.clear() }
+        _session.value = null
     }
 
-    /** Dispose all engines. */
+    /** Dispose all engines and cancel collector jobs. */
     fun dispose() {
+        cancelMirrorJobs()
         scope.cancel()
         registry.disposeAll()
     }
