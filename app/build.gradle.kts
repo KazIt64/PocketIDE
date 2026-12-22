@@ -1,8 +1,15 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
 }
 
 android {
@@ -13,8 +20,8 @@ android {
         applicationId = "com.pocketcode.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.4.0"
+        versionCode = 19
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -36,14 +43,40 @@ android {
         // }
     }
 
+    signingConfigs {
+        create("release") {
+            val storeFilePath = keystoreProperties.getProperty("storeFile")
+                ?: System.getenv("RELEASE_KEYSTORE_PATH")
+            val storeFileCandidate = storeFilePath?.takeIf { it.isNotBlank() }?.let { rootProject.file(it) }
+            if (storeFileCandidate != null && storeFileCandidate.exists()) {
+                storeFile = storeFileCandidate
+                storePassword = keystoreProperties.getProperty("storePassword")
+                    ?: System.getenv("RELEASE_KEYSTORE_PASSWORD")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                    ?: System.getenv("RELEASE_KEY_ALIAS")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                    ?: System.getenv("RELEASE_KEY_PASSWORD")
+            } else {
+                // Fall back to the debug key so CI releases stay installable without secrets.
+                initWith(getByName("debug"))
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
+    }
+
+    lint {
+        // androidX lifecycle lint crashes with the Kotlin 2.1 analysis API used by AGP 8.7.
+        disable += "NullSafeMutableLiveData"
     }
 
     compileOptions {

@@ -1,8 +1,9 @@
 name: Release APK
 
 on:
-  release:
-    types: [ published ]
+  push:
+    tags:
+      - 'v*'
 
 jobs:
   build-release:
@@ -53,9 +54,56 @@ jobs:
       - name: Build release APK
         run: ./gradlew assembleRelease --console=plain
 
-      - name: Upload Release APK
+      - name: Prepare release APK and notes
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          CODE="$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | head -n 1 | grep -oE '[0-9]+')"
+          mkdir -p dist
+          APK="dist/pocket-code-${TAG}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          BYTES="$(stat -c%s "$APK")"
+          APK_MB="$(awk -v b="$BYTES" 'BEGIN { printf "%.1f", b / 1000000 }')"
+          ls -lh "$APK"
+          cat > release-notes.md <<EOF
+          **Pocket Code v${VERSION}** (versionCode ${CODE}) · Android 7.0+ · APK ${APK_MB} MB
+
+          ### What's New
+
+          #### File Tree Power Tools
+          - Long-press to multi-select files and folders; copy, cut, paste, duplicate, or batch-delete
+          - Row actions for open, Markdown preview, rename, copy, cut, copy path, share, export ZIP, and delete
+          - Hidden-file toggle and a clipboard bar with cut/copy status
+
+          #### Import, Export & Sharing
+          - Multi-file import with Replace / Keep both / Skip conflict handling and apply-to-all
+          - Traversal-safe ZIP import into the selected folder, with size and entry limits
+          - Export a project or folder as ZIP, and share files (or folders as ZIP) via Android share sheet
+
+          #### Markdown Preview
+          - Headings, lists, blockquotes, code blocks, tables, links, and workspace images
+          - Side-by-side preview on wide screens; full-screen preview on phones
+          - Safe in-app workspace link handling and external browser links, with live refresh while editing
+
+          #### Other Improvements
+          - Sync, terminal, panel, search, and editor reliability fixes
+
+          ### Install
+
+          1. Download \`pocket-code-${TAG}.apk\` below.
+          2. Open it on your Android device and allow installs from unknown sources if asked.
+
+          **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.4.0...${TAG}
+          EOF
+
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/release/app-release.apk
+          name: Pocket Code ${{ github.ref_name }}
+          body_path: release-notes.md
+          files: dist/pocket-code-${{ github.ref_name }}.apk
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
