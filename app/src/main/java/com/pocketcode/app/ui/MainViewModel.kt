@@ -1,7 +1,14 @@
 package com.pocketcode.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.view.KeyEvent
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -25,13 +32,20 @@ import com.pocketcode.app.data.workspace.CodeSymbol
 import com.pocketcode.app.data.workspace.ConflictDecision
 import com.pocketcode.app.data.workspace.ConflictResolution
 import com.pocketcode.app.data.workspace.ConflictResolver
+import com.pocketcode.app.data.workspace.FileOpsPlanner
+import com.pocketcode.app.data.workspace.ImportConflictChoice
 import com.pocketcode.app.data.workspace.LocalState
 import com.pocketcode.app.data.workspace.Lint
 import com.pocketcode.app.data.workspace.LintDiagnostic
+import com.pocketcode.app.data.workspace.MarkdownLinks
+import com.pocketcode.app.data.workspace.MarkdownRenderer
 import com.pocketcode.app.data.workspace.RemoteState
 import com.pocketcode.app.data.workspace.SaveCoordinator
+import com.pocketcode.app.data.workspace.SharePlanner
 import com.pocketcode.app.data.workspace.StructureExtractor
 import com.pocketcode.app.data.workspace.WorkspaceSyncer
+import com.pocketcode.app.data.workspace.ZipCodec
+import com.pocketcode.app.data.workspace.ZipImportPlanner
 import com.pocketcode.app.data.workspace.run.RunCoordinator
 import com.pocketcode.app.data.workspace.run.RunEngine
 import com.pocketcode.app.data.workspace.run.RunLine
@@ -49,6 +63,8 @@ import com.pocketcode.app.editor.PocketColorScheme
 import com.pocketcode.app.editor.TextSearch
 import com.pocketcode.app.ui.editor.EditorController
 import com.pocketcode.app.ui.panels.toWideTool
+import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -65,6 +81,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainViewModel(
+    private val appContext: Context,
     private val settingsRepo: SettingsRepository,
     private val repo: ProjectRepository,
     private val syncer: WorkspaceSyncer,
@@ -98,6 +115,38 @@ class MainViewModel(
     private val completionManager = CompletionManager()
     private val terminalJobs = HashMap<String, Job>()
 
+    private data class PendingImport(
+        val targetPath: String,
+        val bytes: ByteArray? = null,
+        val uri: Uri? = null,
+    )
+    data class ZipExportRequest(val sourcePath: String, val suggestedName: String)
+
+    private var importQueue: List<PendingImport> = emptyList()
+    private var importIndex = 0
+    private var importActive = false
+    private var importFirstPath: String? = null
+    private var importAdded = 0
+    private var importReplaced = 0
+    private var importSkipped = 0
+    private var importExisting: MutableSet<String>? = null
+    private var pendingExport: ZipExportRequest? = null
+    private var lastImportChoiceAt = 0L
+    private var markdownJob: Job? = null
+
+    val importFilesRequests = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val importZipRequests = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val zipExportRequests = MutableSharedFlow<ZipExportRequest>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
     private val dismissedRemote = HashMap<String, RemoteFingerprint>()
     private data class RemoteFingerprint(val state: RemoteState, val size: Long, val mtime: Long)
 
@@ -115,6 +164,11 @@ class MainViewModel(
                     previous.wordWrap != settings.wordWrap ||
                     previous.lineNumbers != settings.lineNumbers ||
                     previous.largeText != settings.largeText
+                if (previous != null &&
+                    (previous.theme != settings.theme || previous.largeText != settings.largeText)
+                ) {
+                    refreshOpenMarkdownPreview(settings.theme == ThemeMode.DARCULA)
+                }
                 lastAppliedSettings = settings
                 if (editorChanged) applySettingsToActiveController()
             }
@@ -162,6 +216,7 @@ class MainViewModel(
             scheduleLint(path, tab.kind, text)
             refreshStructure(path)
             scheduleCompletion(path, text)
+            if (_state.value.markdownPreview?.path == path) scheduleMarkdownPreviewRefresh(path, text)
             if (fromUser && !suppressSuggestion) {
                 scheduleSuggestion()
             } else {
@@ -215,6 +270,10 @@ class MainViewModel(
 
     fun handleEscape(): Boolean {
         val s = _state.value
+        if (s.importConflict != null) {
+            cancelImport()
+            return true
+        }
         if (s.conflict != null) {
             _state.update { it.copy(conflict = null) }
             conflictFingerprint = null
@@ -222,6 +281,14 @@ class MainViewModel(
         }
         if (s.overlay != null) {
             _state.update { it.copy(overlay = null) }
+            return true
+        }
+        if (s.markdownPreview != null) {
+            closeMarkdownPreview()
+            return true
+        }
+        if (s.selectedPaths.isNotEmpty()) {
+            clearSelection()
             return true
         }
         if (s.find.visible) {
@@ -272,7 +339,7 @@ class MainViewModel(
 
     fun handleTab(): Boolean {
         val s = _state.value
-        if (s.overlay != null || s.conflict != null) return false
+        if (s.overlay != null || s.conflict != null || s.importConflict != null) return false
         if (acceptSuggestion()) return true
         val tab = activeTab() ?: return false
         if (tab.readOnly) return false
@@ -283,7 +350,7 @@ class MainViewModel(
 
     fun dispatchShortcut(keyCode: Int, ctrl: Boolean, shift: Boolean, alt: Boolean): Boolean {
         val s = _state.value
-        if (s.overlay != null || s.conflict != null) return false
+        if (s.overlay != null || s.conflict != null || s.importConflict != null) return false
         if (ctrl && !alt) {
             when {
                 !shift && keyCode == KeyEvent.KEYCODE_S -> {
@@ -564,6 +631,7 @@ class MainViewModel(
                 syncer.attach(WorkspaceSyncer.ProjectRef(opened.projectId, opened.uri, opened.name))
                 conflictFingerprint = null
                 dismissedRemote.clear()
+                clearFileTransientState()
                 val session = _state.value.settings.projectSessions[opened.projectId]
                 _state.update {
                     it.copy(
@@ -576,6 +644,10 @@ class MainViewModel(
                         selectedDir = "",
                         overlay = null,
                         conflict = null,
+                        selectedPaths = emptySet(),
+                        clipboard = null,
+                        importConflict = null,
+                        markdownPreview = null,
                         find = FindUiState(),
                         findInFiles = FindInFilesUiState(),
                         structure = emptyList(),
@@ -773,6 +845,7 @@ class MainViewModel(
             syncer.attach(WorkspaceSyncer.ProjectRef(base.projectId, base.uri, base.name))
             conflictFingerprint = null
             dismissedRemote.clear()
+            clearFileTransientState()
             val folder = repo.sanitizeName(name)
             _state.update {
                 it.copy(
@@ -785,6 +858,10 @@ class MainViewModel(
                     selectedDir = folder,
                     overlay = null,
                     conflict = null,
+                    selectedPaths = emptySet(),
+                    clipboard = null,
+                    importConflict = null,
+                    markdownPreview = null,
                     find = FindUiState(),
                     findInFiles = FindInFilesUiState(),
                     structure = emptyList(),
@@ -933,6 +1010,11 @@ class MainViewModel(
                 selectedDir = remap(st.selectedDir),
                 structurePath = st.structurePath?.let { remap(it) },
                 lintPath = st.lintPath?.let { remap(it) },
+                selectedPaths = st.selectedPaths.map { remap(it) }.toSet(),
+                clipboard = st.clipboard?.let { cb -> cb.copy(paths = cb.paths.map { remap(it) }) },
+                markdownPreview = st.markdownPreview?.let { p ->
+                    if (p.path == oldPath || (isDir && p.path.startsWith("$oldPath/"))) null else p
+                },
             )
         }
         _state.value.activeTab?.let { loadTabIntoEditor(it) }
@@ -954,6 +1036,7 @@ class MainViewModel(
             saveCoordinator.cancelAll()
             conflictFingerprint = null
             dismissedRemote.clear()
+            clearFileTransientState()
             terminalJobs.values.forEach { it.cancel() }
             terminalJobs.clear()
             terminalEngine.stopAllSessions()
@@ -976,6 +1059,10 @@ class MainViewModel(
                     completionCol = -1,
                     overlay = null,
                     conflict = null,
+                    selectedPaths = emptySet(),
+                    clipboard = null,
+                    importConflict = null,
+                    markdownPreview = null,
                     find = FindUiState(),
                     findInFiles = FindInFilesUiState(),
                     drawerOpen = false,
@@ -1006,7 +1093,12 @@ class MainViewModel(
             return
         }
         val prev = s.activeTab
-        _state.update { it.copy(activePath = path) }
+        _state.update {
+            it.copy(
+                activePath = path,
+                markdownPreview = if (it.markdownPreview?.path == path) it.markdownPreview else null,
+            )
+        }
         if (prev != null && prev.dirty) {
             saveCoordinator.cancel(prev.path)
             viewModelScope.launch { savePathNow(prev.path) }
@@ -1051,7 +1143,11 @@ class MainViewModel(
         _state.update { st ->
             val tabs = st.tabs.filter { it.path != path }
             val activePath = if (st.activePath == path) tabs.firstOrNull()?.path else st.activePath
-            st.copy(tabs = tabs, activePath = activePath)
+            st.copy(
+                tabs = tabs,
+                activePath = activePath,
+                markdownPreview = if (st.markdownPreview?.path == path) null else st.markdownPreview,
+            )
         }
         _state.value.activeTab?.let { loadTabIntoEditor(it) }
         schedulePersistSession()
@@ -1102,6 +1198,10 @@ class MainViewModel(
             list += CommandItem("new_file", "New file\u2026", "Create a file", { openNewFileDialog("") })
             list += CommandItem("new_folder", "New folder\u2026", "Create a folder", { openNewFolderDialog("") })
             list += CommandItem("new_project", "New project from template\u2026", "Create a project from a template", { openNewProjectDialog() })
+            list += CommandItem("import_files", "Import files\u2026", "Copy files into the selected folder", { requestImportFiles() })
+            list += CommandItem("import_zip", "Import ZIP\u2026", "Extract a ZIP into the selected folder", { requestImportZip() })
+            list += CommandItem("export_zip", "Export project as ZIP\u2026", "Save a ZIP to the folder picker", { requestExportZip("") })
+            list += CommandItem("toggle_hidden", if (s.settings.showHidden) "Hide hidden files" else "Show hidden files", "Dot files and folders", { toggleHiddenFiles() })
             list += CommandItem("find_files", "Find in files", "Search project contents", { openFindInFiles(false) })
             list += CommandItem("replace_files", "Replace in files", "Replace across project", { openFindInFiles(true) })
             list += CommandItem("quick_open", "Go to file\u2026", "Ctrl+P", { openQuickOpen() })
@@ -1114,6 +1214,10 @@ class MainViewModel(
             list += CommandItem("goto_line", "Go to line\u2026", "Ctrl+G", { openGoToLine() })
             list += CommandItem("close_tab", "Close tab", "Ctrl+W", { closeActiveTab() })
             list += CommandItem("toggle_comment", "Toggle comment", "Ctrl+\u002f", { toggleComment() })
+            if (s.activePath?.let { MarkdownLinks.hasMarkdownExtension(it) } == true) {
+                list += CommandItem("preview_markdown", "Preview Markdown", "Split view on wide screens", { toggleMarkdownPreview() })
+            }
+            list += CommandItem("share_file", "Share current file", "Send through another app", { shareCurrentFile() })
         }
         list += CommandItem("theme", "Toggle theme", "Darcula / IntelliJ Light", { toggleTheme() })
         list += CommandItem("keybar", "Key bar settings\u2026", "Customize keys per language", { openKeyBarSettings() })
@@ -1211,35 +1315,54 @@ class MainViewModel(
     }
 
     fun openDeleteConfirm(path: String) {
-        _state.update { it.copy(overlay = Overlay.ConfirmDelete(path)) }
+        openDeleteConfirm(listOf(path))
     }
 
-    fun confirmDelete(path: String) {
+    fun openDeleteConfirm(paths: List<String>) {
+        val clean = FileOpsPlanner.minimalPaths(paths)
+        if (clean.isEmpty()) return
+        _state.update { it.copy(overlay = Overlay.ConfirmDelete(clean)) }
+    }
+
+    fun openDeleteSelectionConfirm() {
+        val selected = _state.value.selectedPaths.toList()
+        if (selected.isEmpty()) return
+        openDeleteConfirm(selected)
+    }
+
+    fun confirmDelete(paths: List<String>) {
+        val targets = FileOpsPlanner.minimalPaths(paths)
+        if (targets.isEmpty()) return
         val project = _state.value.project ?: return
         closeOverlay()
-        val isDir = _state.value.files.firstOrNull { it.path == path }?.size == -1L
         viewModelScope.launch {
-            val changed = syncer.hasRemoteChangesUnder(path)
-            if (changed == null) {
-                _state.update { it.copy(providerUnreachable = true) }
-                showMessage("Can't reach the project folder.")
-                return@launch
+            var deletedAny = false
+            for (path in targets) {
+                val isDir = _state.value.files.firstOrNull { it.path == path }?.size == -1L
+                val changed = syncer.hasRemoteChangesUnder(path)
+                if (changed == null) {
+                    _state.update { it.copy(providerUnreachable = true) }
+                    showMessage("Can't reach the project folder.")
+                    break
+                }
+                if (changed) {
+                    showMessage("This item has changes not yet synced. Retry sync before deleting.")
+                    continue
+                }
+                _state.value.tabs.filter { it.path == path || (isDir && it.path.startsWith("$path/")) }
+                    .forEach { saveCoordinator.cancel(it.path) }
+                if (!repo.deleteRemote(project.projectId, project.uri, path)) {
+                    _state.update { it.copy(providerUnreachable = true) }
+                    showMessage("Couldn't delete from the project folder.")
+                    break
+                }
+                repo.deleteLocal(project.projectId, path)
+                syncer.forgetSnapshotPaths(listOf(path))
+                removePathFromState(path, includeChildren = isDir)
+                deletedAny = true
             }
-            if (changed) {
-                showMessage("This item has changes not yet synced. Retry sync before deleting.")
-                return@launch
-            }
-            _state.value.tabs.filter { it.path == path || (isDir && it.path.startsWith("$path/")) }
-                .forEach { saveCoordinator.cancel(it.path) }
-            if (!repo.deleteRemote(project.projectId, project.uri, path)) {
-                _state.update { it.copy(providerUnreachable = true) }
-                showMessage("Couldn't delete from the project folder.")
-                return@launch
-            }
-            repo.deleteLocal(project.projectId, path)
-            syncer.forgetSnapshotPaths(listOf(path))
-            removePathFromState(path, includeChildren = isDir)
-            loadProjectFiles(project)
+            if (deletedAny) loadProjectFiles(project)
+            clearSelection()
         }
     }
 
@@ -1255,10 +1378,744 @@ class MainViewModel(
                 files = st.files.filterNot { matches(it.path) },
                 expandedDirs = st.expandedDirs.filterNot { matches(it) }.toSet(),
                 selectedDir = if (matches(st.selectedDir)) "" else st.selectedDir,
+                selectedPaths = st.selectedPaths.filterNot { matches(it) }.toSet(),
+                clipboard = st.clipboard?.let { cb -> cb.copy(paths = cb.paths.filterNot { matches(it) }) }
+                    ?.takeIf { it.paths.isNotEmpty() },
+                markdownPreview = st.markdownPreview?.takeIf { !matches(it.path) },
             )
         }
         _state.value.activeTab?.let { loadTabIntoEditor(it) }
         schedulePersistSession()
+    }
+
+    // --- File tree selection / clipboard ---
+
+    fun beginSelection(path: String) {
+        _state.update { it.copy(selectedPaths = it.selectedPaths + path) }
+    }
+
+    fun toggleSelection(path: String) {
+        _state.update { st ->
+            val next = if (path in st.selectedPaths) st.selectedPaths - path else st.selectedPaths + path
+            st.copy(selectedPaths = next)
+        }
+    }
+
+    fun clearSelection() {
+        _state.update { it.copy(selectedPaths = emptySet()) }
+    }
+
+    fun clearClipboard() {
+        _state.update { it.copy(clipboard = null) }
+    }
+
+    private fun actionPaths(path: String?): List<String> {
+        val s = _state.value
+        if (path == null) return FileOpsPlanner.minimalPaths(s.selectedPaths)
+        return if (s.selectedPaths.size > 1 && path in s.selectedPaths) {
+            FileOpsPlanner.minimalPaths(s.selectedPaths)
+        } else {
+            listOf(path)
+        }
+    }
+
+    fun setClipboardFor(path: String? = null, cut: Boolean) {
+        val paths = actionPaths(path)
+        if (paths.isEmpty()) return
+        _state.update { it.copy(clipboard = FileClipboard(paths, cut), selectedPaths = emptySet()) }
+        val verb = if (cut) "Cut" else "Copied"
+        showMessage("$verb ${paths.size} item${if (paths.size == 1) "" else "s"}")
+    }
+
+    fun copySelection() = setClipboardFor(null, cut = false)
+
+    fun cutSelection() = setClipboardFor(null, cut = true)
+
+    fun copyPathText(path: String) = copyPathsText(listOf(path))
+
+    fun copyPathsText(paths: List<String>) {
+        val clean = paths.filter { it.isNotBlank() }
+        if (clean.isEmpty()) return
+        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (cm == null) {
+            showMessage("Clipboard unavailable.")
+            return
+        }
+        cm.setPrimaryClip(ClipData.newPlainText("Path", clean.joinToString("\n")))
+        showMessage(if (clean.size == 1) "Copied path: ${clean[0]}" else "Copied ${clean.size} paths")
+    }
+
+    fun pasteClipboard() {
+        val s = _state.value
+        val project = s.project ?: return
+        val clipboard = s.clipboard ?: run {
+            showMessage("Clipboard is empty.")
+            return
+        }
+        val paths = FileOpsPlanner.minimalPaths(clipboard.paths)
+        if (paths.isEmpty()) return
+        val destDir = s.selectedDir
+        viewModelScope.launch {
+            if (_state.value.tabs.any { it.dirty }) flushDirty()
+            val existing = currentPathSet().toMutableSet()
+            var pasted = 0
+            var failed = 0
+            for (source in paths) {
+                if (_state.value.project?.projectId != project.projectId) return@launch
+                val sourceMeta = _state.value.files.firstOrNull { it.path == source }
+                if (sourceMeta == null) {
+                    failed++
+                    continue
+                }
+                val isDir = sourceMeta.size == -1L
+                val rawTarget = FileOpsPlanner.moveDestination(source, destDir, isDir)
+                if (rawTarget == null) {
+                    showMessage("Can't paste a folder inside itself.")
+                    failed++
+                    continue
+                }
+                val target = FileOpsPlanner.uniquePath(rawTarget, existing)
+                val copied = syncer.copyTree(source, target, viewModelScope)
+                if (copied < 0) {
+                    failed++
+                    continue
+                }
+                FileOpsPlanner.addWithParents(target, existing)
+                pasted++
+                if (clipboard.cut) {
+                    val matches: (String) -> Boolean = { it == source || (isDir && it.startsWith("$source/")) }
+                    if (!_state.value.files.any { it.path == source }) continue
+                    val changed = syncer.hasRemoteChangesUnder(source)
+                    if (changed == null) {
+                        _state.update { it.copy(providerUnreachable = true) }
+                        showMessage("Copied ${FileOpsPlanner.nameOf(source)}, but kept the original (folder unreachable).")
+                        continue
+                    }
+                    if (changed) {
+                        showMessage("Copied ${FileOpsPlanner.nameOf(source)}, but kept the original because it changed remotely.")
+                        continue
+                    }
+                    _state.value.tabs.filter { matches(it.path) }.forEach { saveCoordinator.cancel(it.path) }
+                    if (!repo.deleteRemote(project.projectId, project.uri, source)) {
+                        _state.update { it.copy(providerUnreachable = true) }
+                        showMessage("Copied, but couldn't remove the original ${FileOpsPlanner.nameOf(source)}.")
+                        continue
+                    }
+                    repo.deleteLocal(project.projectId, source)
+                    syncer.forgetSnapshotPaths(listOf(source))
+                    removePathFromState(source, includeChildren = isDir)
+                    existing.removeAll { matches(it) }
+                }
+            }
+            if (clipboard.cut) _state.update { it.copy(clipboard = null) }
+            _state.update { it.copy(pendingPushes = syncer.pendingPushCount()) }
+            loadProjectFiles(project)
+            when {
+                pasted > 0 && failed == 0 -> showMessage("Pasted $pasted item${if (pasted == 1) "" else "s"}")
+                pasted > 0 -> showMessage("Pasted $pasted item(s), $failed failed")
+                failed > 0 -> showMessage("Couldn't paste ${clipboard.paths.size} item(s).")
+            }
+        }
+    }
+
+    fun duplicatePath(path: String) {
+        val s = _state.value
+        val project = s.project ?: return
+        val isDir = s.files.firstOrNull { it.path == path }?.size == -1L
+        val existing = currentPathSet()
+        val destination = FileOpsPlanner.uniquePath(
+            FileOpsPlanner.joinPath(FileOpsPlanner.parentOf(path), FileOpsPlanner.nameOf(path)),
+            existing,
+        )
+        viewModelScope.launch {
+            if (_state.value.tabs.any { it.dirty && (it.path == path || (isDir && it.path.startsWith("$path/"))) }) {
+                flushDirty()
+            }
+            val copied = syncer.copyTree(path, destination, viewModelScope)
+            if (copied < 0) {
+                showMessage("Couldn't duplicate ${FileOpsPlanner.nameOf(path)}.")
+                return@launch
+            }
+            _state.update { it.copy(pendingPushes = syncer.pendingPushCount()) }
+            loadProjectFiles(project)
+            showMessage("Duplicated as ${FileOpsPlanner.nameOf(destination)}")
+            if (!isDir) openFile(destination)
+        }
+    }
+
+    fun deleteSelection() {
+        openDeleteSelectionConfirm()
+    }
+
+    fun toggleHiddenFiles() {
+        viewModelScope.launch {
+            settingsRepo.setShowHidden(!_state.value.settings.showHidden)
+        }
+    }
+
+    // --- Import / export / share ---
+
+    fun requestImportFiles() {
+        if (_state.value.project == null) return
+        importFilesRequests.tryEmit(Unit)
+    }
+
+    fun requestImportZip() {
+        if (_state.value.project == null) return
+        importZipRequests.tryEmit(Unit)
+    }
+
+    fun onImportFilesPicked(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val project = _state.value.project ?: return
+        if (importActive) {
+            showMessage("An import is already in progress.")
+            return
+        }
+        val destDir = _state.value.selectedDir
+        viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                uris.map { uri ->
+                    val rawName = displayNameForUri(uri)
+                        ?: uri.lastPathSegment?.substringAfterLast('/')
+                        ?: "imported"
+                    val safeName = FileOpsPlanner.safeDisplayName(rawName)
+                    PendingImport(FileOpsPlanner.joinPath(destDir, safeName), uri = uri)
+                }
+            }
+            if (_state.value.project?.projectId != project.projectId) return@launch
+            if (items.isEmpty()) {
+                showMessage("Nothing to import.")
+                return@launch
+            }
+            if (items.size > MAX_IMPORT_FILES) {
+                showMessage("Too many files selected (max $MAX_IMPORT_FILES).")
+                return@launch
+            }
+            resetImportCounters()
+            importActive = true
+            importExisting = currentPathSet().toMutableSet()
+            processImports(items, 0, firstChoice = null, autoChoice = null)
+        }
+    }
+
+    fun onImportZipPicked(uri: Uri?) {
+        if (uri == null) return
+        val project = _state.value.project ?: return
+        if (importActive) {
+            showMessage("An import is already in progress.")
+            return
+        }
+        val destDir = _state.value.selectedDir
+        viewModelScope.launch {
+            val bytes = readUriBytes(uri, MAX_ZIP_IMPORT_BYTES)
+            if (_state.value.project?.projectId != project.projectId) return@launch
+            if (bytes == null) {
+                showMessage("Couldn't read the ZIP file (or it is too large).")
+                return@launch
+            }
+            val items: List<PendingImport> = try {
+                val contents = withContext(Dispatchers.Default) {
+                    ZipCodec.readZip(
+                        bytes,
+                        maxEntries = ZipImportPlanner.MAX_ENTRIES,
+                        maxEntryBytes = ZipImportPlanner.MAX_ENTRY_BYTES,
+                        maxTotalBytes = ZipImportPlanner.MAX_TOTAL_BYTES,
+                    )
+                }
+                val planned = withContext(Dispatchers.Default) {
+                    ZipImportPlanner.withPrefix(destDir, ZipImportPlanner.plan(contents.entries))
+                }
+                planned.map { PendingImport(it.relativePath, bytes = it.bytes) }
+            } catch (e: Exception) {
+                showMessage("ZIP import failed: ${e.message ?: "invalid archive"}")
+                return@launch
+            }
+            if (items.isEmpty()) {
+                showMessage("ZIP archive has no files to import.")
+                return@launch
+            }
+            resetImportCounters()
+            importActive = true
+            importExisting = currentPathSet().toMutableSet()
+            processImports(items, 0, firstChoice = null, autoChoice = null)
+        }
+    }
+
+    private suspend fun readUriBytes(uri: Uri, maxBytes: Int): ByteArray? = withContext(Dispatchers.IO) {
+        runCatching {
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    total += n
+                    if (total > maxBytes) return@use null
+                    out.write(buffer, 0, n)
+                }
+                out.toByteArray()
+            }
+        }.getOrNull()
+    }
+
+    private fun displayNameForUri(uri: Uri): String? {
+        if (uri.scheme != "content") return null
+        return runCatching {
+            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) cursor.getString(index) else null
+            }
+        }.getOrNull()
+    }
+
+    private fun resetImportCounters() {
+        importFirstPath = null
+        importAdded = 0
+        importReplaced = 0
+        importSkipped = 0
+        importExisting = null
+    }
+
+    private suspend fun processImports(
+        items: List<PendingImport>,
+        startIndex: Int,
+        firstChoice: ImportConflictChoice?,
+        autoChoice: ImportConflictChoice?,
+    ) {
+        val project = _state.value.project ?: return
+        val existing = importExisting ?: currentPathSet().toMutableSet().also { importExisting = it }
+        var forced = firstChoice
+        var i = startIndex
+        while (i < items.size) {
+            if (_state.value.project?.projectId != project.projectId) return
+            val item = items[i]
+            val target = item.targetPath
+            val targetMeta = _state.value.files.firstOrNull { it.path == target }
+            val collision = target in existing
+            val choice = when {
+                forced != null -> forced
+                collision -> autoChoice
+                else -> null
+            }
+            forced = null
+            if (collision && choice == null) {
+                importQueue = items
+                importIndex = i
+                _state.update { st ->
+                    st.copy(
+                        importConflict = ImportConflictUi(
+                            targetPath = target,
+                            sourceName = FileOpsPlanner.nameOf(target),
+                            index = i + 1,
+                            total = items.size,
+                            isDirectory = targetMeta?.size == -1L,
+                        ),
+                    )
+                }
+                return
+            }
+            val resolved = when {
+                !collision -> target
+                choice == null -> target
+                choice == ImportConflictChoice.REPLACE && targetMeta?.size == -1L ->
+                    FileOpsPlanner.uniquePath(target, existing)
+                else -> FileOpsPlanner.resolveImport(target, existing, choice)
+            }
+            if (resolved == null) {
+                importSkipped++
+                i++
+                continue
+            }
+            val bytes = item.bytes ?: item.uri?.let { readUriBytes(it, MAX_IMPORT_FILE_BYTES) }
+            if (_state.value.project?.projectId != project.projectId) return
+            if (bytes == null || bytes.size > MAX_IMPORT_FILE_BYTES) {
+                importSkipped++
+                i++
+                continue
+            }
+            val replacedExisting = collision && resolved == target
+            if (syncer.writeNewFile(resolved, bytes, viewModelScope)) {
+                FileOpsPlanner.addWithParents(resolved, existing)
+                if (replacedExisting) {
+                    importReplaced++
+                    refreshReplacedTab(resolved, bytes)
+                } else {
+                    importAdded++
+                }
+                if (importFirstPath == null && bytes.size <= 1_000_000 &&
+                    ProjectRepository.decodeTextOrNull(bytes) != null
+                ) {
+                    importFirstPath = resolved
+                }
+            } else {
+                importSkipped++
+            }
+            i++
+        }
+        finishImport(project)
+    }
+
+    private fun refreshReplacedTab(path: String, bytes: ByteArray) {
+        val text = ProjectRepository.decodeTextOrNull(bytes) ?: return
+        saveCoordinator.cancel(path)
+        var updated: EditorTab? = null
+        var wasActive = false
+        _state.update { st ->
+            val index = st.tabs.indexOfFirst { it.path == path }
+            if (index < 0) return@update st
+            wasActive = st.activePath == path
+            val tabs = st.tabs.mapIndexed { idx, tab ->
+                if (idx == index) {
+                    tab.copy(text = text, savedText = text, cursorLine = 0, cursorCol = 0)
+                        .also { updated = it }
+                } else {
+                    tab
+                }
+            }
+            st.copy(tabs = tabs)
+        }
+        val fresh = updated
+        if (wasActive && fresh != null) loadTabIntoEditor(fresh)
+        if (_state.value.markdownPreview?.path == path) scheduleMarkdownPreviewRefresh(path, text)
+    }
+
+    fun resolveImportConflict(choice: ImportConflictChoice, applyToAll: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastImportChoiceAt < 300L) return
+        val queue = importQueue
+        val start = importIndex
+        if (!importActive || queue.isEmpty() || start !in queue.indices) {
+            _state.update { it.copy(importConflict = null) }
+            return
+        }
+        lastImportChoiceAt = now
+        importIndex = -1
+        _state.update { it.copy(importConflict = null) }
+        viewModelScope.launch {
+            processImports(
+                items = queue,
+                startIndex = start,
+                firstChoice = choice,
+                autoChoice = if (applyToAll) choice else null,
+            )
+        }
+    }
+
+    fun cancelImport() {
+        val project = _state.value.project
+        val imported = importAdded + importReplaced
+        importQueue = emptyList()
+        importIndex = 0
+        importExisting = null
+        importActive = false
+        _state.update { it.copy(importConflict = null, pendingPushes = syncer.pendingPushCount()) }
+        if (project != null && imported > 0) {
+            viewModelScope.launch { loadProjectFiles(project) }
+        }
+        showMessage(if (imported > 0) "Import cancelled after $imported file(s)" else "Import cancelled")
+    }
+
+    private suspend fun finishImport(project: OpenedProject) {
+        val first = importFirstPath
+        val imported = importAdded + importReplaced
+        val replaced = importReplaced
+        val skipped = importSkipped
+        importQueue = emptyList()
+        importIndex = 0
+        importExisting = null
+        importActive = false
+        _state.update { it.copy(importConflict = null, pendingPushes = syncer.pendingPushCount()) }
+        loadProjectFiles(project)
+        val message = if (imported == 0) {
+            "No files imported" + if (skipped > 0) " ($skipped skipped)" else ""
+        } else {
+            buildString {
+                append("Imported $imported file${if (imported == 1) "" else "s"}")
+                if (replaced > 0) append(" ($replaced replaced)")
+                if (skipped > 0) append(", $skipped skipped")
+            }
+        }
+        showMessage(message)
+        if (first != null) openFile(first)
+    }
+
+    fun requestExportZip(sourcePath: String) {
+        val s = _state.value
+        val project = s.project ?: return
+        val clean = sourcePath.trim('/')
+        val base = FileOpsPlanner.zipBaseName(clean, project.name)
+        val request = ZipExportRequest(sourcePath = clean, suggestedName = "$base.zip")
+        pendingExport = request
+        zipExportRequests.tryEmit(request)
+    }
+
+    fun onZipExportPicked(uri: Uri?) {
+        val request = pendingExport
+        pendingExport = null
+        if (uri == null || request == null) return
+        val project = _state.value.project ?: return
+        viewModelScope.launch {
+            val bytes = buildZipBytes(project, request.sourcePath)
+            if (bytes == null) {
+                showMessage("Couldn't build the ZIP archive.")
+                return@launch
+            }
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    appContext.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } != null
+                }.getOrDefault(false)
+            }
+            if (ok) showMessage("Exported ${request.suggestedName}") else showMessage("Couldn't write the ZIP to that location.")
+        }
+    }
+
+    private suspend fun buildZipBytes(project: OpenedProject, sourcePath: String): ByteArray? {
+        try {
+            if (_state.value.tabs.any { it.dirty }) flushDirty()
+            return withContext(Dispatchers.Default) {
+                val source = sourcePath.trim('/')
+                val files = repo.listMirror(project.projectId).filter { file ->
+                    file.size != -1L && FileOpsPlanner.isUnder(file.path, source)
+                }
+                val entries = LinkedHashMap<String, ByteArray>()
+                for (file in files) {
+                    if (_state.value.project?.projectId != project.projectId) return@withContext null
+                    val bytes = repo.readMirrorBytes(project.projectId, file.path) ?: continue
+                    val relative = when {
+                        source.isEmpty() -> file.path
+                        file.path == source -> FileOpsPlanner.nameOf(file.path)
+                        else -> file.path.removePrefix("$source/")
+                    }
+                    if (relative.isNotEmpty()) entries[relative] = bytes
+                }
+                ZipCodec.writeZipBytes(entries)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        }
+    }
+
+    fun shareCurrentFile() {
+        val path = _state.value.activePath
+        if (path == null) {
+            showMessage("Open a file to share.")
+            return
+        }
+        sharePath(path)
+    }
+
+    fun sharePath(path: String) {
+        val s = _state.value
+        val project = s.project ?: return
+        viewModelScope.launch {
+            val isDir = s.files.firstOrNull { it.path == path }?.size == -1L
+            val name = if (isDir) {
+                SharePlanner.zipShareName(FileOpsPlanner.nameOf(path))
+            } else {
+                SharePlanner.safeFileName(FileOpsPlanner.nameOf(path))
+            }
+            val bytes: ByteArray? = if (isDir) {
+                buildZipBytes(project, path)
+            } else {
+                val tab = s.tabs.firstOrNull { it.path == path }
+                if (tab != null && tab.dirty) {
+                    tab.text.toByteArray(Charsets.UTF_8)
+                } else {
+                    repo.readMirrorBytes(project.projectId, path)
+                }
+            }
+            if (_state.value.project?.projectId != project.projectId) return@launch
+            if (bytes == null) {
+                showMessage("Couldn't read ${FileOpsPlanner.nameOf(path)} to share.")
+                return@launch
+            }
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(appContext.cacheDir, "shared").apply { mkdirs() }
+                    dir.listFiles()?.forEach { if (it.isFile) it.delete() }
+                    val file = File(dir, name)
+                    file.writeBytes(bytes)
+                    val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = SharePlanner.mimeTypeFor(name)
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, name)
+                        clipData = ClipData.newUri(appContext.contentResolver, name, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    appContext.startActivity(
+                        Intent.createChooser(intent, "Share $name").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                    true
+                }.getOrDefault(false)
+            }
+            if (!ok) showMessage("Couldn't open the share sheet.")
+        }
+    }
+
+    // --- Markdown preview ---
+
+    fun toggleMarkdownPreview() {
+        val path = _state.value.activePath ?: return
+        if (_state.value.markdownPreview?.path == path) {
+            closeMarkdownPreview()
+        } else {
+            openMarkdownPreview(path)
+        }
+    }
+
+    fun openMarkdownPreview(path: String) {
+        if (!MarkdownLinks.hasMarkdownExtension(path)) return
+        val s = _state.value
+        val tab = s.tabs.firstOrNull { it.path == path }
+        if (tab != null) {
+            if (s.activePath != path) selectTab(path)
+            showMarkdownPreview(path, tab.text)
+            return
+        }
+        val project = s.project ?: return
+        viewModelScope.launch {
+            val built = buildTabFromMirror(project, path, null) ?: return@launch
+            if (_state.value.project?.projectId != project.projectId) return@launch
+            _state.update { st ->
+                if (st.tabs.any { it.path == path }) st else st.copy(tabs = st.tabs + built)
+            }
+            selectTab(path)
+            val latest = _state.value.tabs.firstOrNull { it.path == path } ?: built
+            showMarkdownPreview(latest.path, latest.text)
+        }
+    }
+
+    private fun showMarkdownPreview(path: String, text: String) {
+        val s = _state.value
+        val project = s.project ?: return
+        renderMarkdownPreview(project, path, text, darkTheme = s.settings.theme == ThemeMode.DARCULA)
+    }
+
+    private fun renderMarkdownPreview(
+        project: OpenedProject,
+        path: String,
+        text: String,
+        darkTheme: Boolean,
+    ) {
+        val mirrorRoot = repo.mirrorRoot(project.projectId).absolutePath
+        val html = MarkdownLinks.rewriteForPreview(
+            MarkdownRenderer.render(text, darkTheme = darkTheme),
+            docPath = path,
+            mirrorRoot = mirrorRoot,
+        )
+        val baseUrl = MarkdownLinks.mirrorBaseUrl(mirrorRoot, path)
+        _state.update { st ->
+            if (st.project?.projectId != project.projectId) return@update st
+            val keepFull = st.markdownPreview?.takeIf { it.path == path }?.fullScreen
+            val fullScreen = when {
+                !st.isWide -> true
+                keepFull != null -> keepFull
+                else -> false
+            }
+            st.copy(
+                markdownPreview = MarkdownPreviewUi(
+                    path = path,
+                    html = html,
+                    baseUrl = baseUrl,
+                    fullScreen = fullScreen,
+                ),
+            )
+        }
+    }
+
+    private fun refreshOpenMarkdownPreview(darkTheme: Boolean? = null) {
+        val s = _state.value
+        val preview = s.markdownPreview ?: return
+        val project = s.project ?: return
+        val tab = s.tabs.firstOrNull { it.path == preview.path } ?: return
+        renderMarkdownPreview(
+            project = project,
+            path = preview.path,
+            text = tab.text,
+            darkTheme = darkTheme ?: (s.settings.theme == ThemeMode.DARCULA),
+        )
+    }
+
+    fun closeMarkdownPreview() {
+        markdownJob?.cancel()
+        markdownJob = null
+        _state.update { it.copy(markdownPreview = null) }
+    }
+
+    fun setMarkdownFullScreen(full: Boolean) {
+        _state.update { st ->
+            val preview = st.markdownPreview ?: return@update st
+            st.copy(markdownPreview = preview.copy(fullScreen = if (st.isWide) full else true))
+        }
+    }
+
+    private fun scheduleMarkdownPreviewRefresh(path: String, text: String) {
+        markdownJob?.cancel()
+        markdownJob = viewModelScope.launch {
+            delay(300)
+            if (_state.value.markdownPreview?.path == path) showMarkdownPreview(path, text)
+        }
+    }
+
+    fun openPreviewWorkspacePath(target: String) {
+        val s = _state.value
+        val clean = target.trim('/')
+        if (clean.isEmpty()) return
+        val exists = s.files.any { it.path == clean && it.size != -1L } ||
+            s.tabs.any { it.path == clean }
+        if (!exists) {
+            showMessage("File not found: $clean")
+            return
+        }
+        if (MarkdownLinks.hasMarkdownExtension(clean)) {
+            openMarkdownPreview(clean)
+        } else {
+            openFile(clean)
+            if (!s.isWide) closeMarkdownPreview()
+        }
+    }
+
+    fun handleMarkdownLink(href: String) {
+        val preview = _state.value.markdownPreview ?: return
+        val trimmed = href.trim()
+        if (MarkdownLinks.isExternal(trimmed)) {
+            val external = if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
+            val ok = runCatching {
+                appContext.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(external)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                true
+            }.getOrDefault(false)
+            if (!ok) showMessage("No app can open $trimmed")
+            return
+        }
+        if (MarkdownLinks.isAnchorOnly(trimmed)) return
+        val target = MarkdownLinks.resolveWorkspacePath(preview.path, trimmed)
+        if (target == null) {
+            showMessage("Can't open $href")
+            return
+        }
+        openPreviewWorkspacePath(target)
+    }
+
+    private fun currentPathSet(): Set<String> {
+        return _state.value.files.mapTo(HashSet()) { it.path }
+    }
+
+    private fun clearFileTransientState() {
+        importQueue = emptyList()
+        importIndex = 0
+        importActive = false
+        resetImportCounters()
+        pendingExport = null
+        markdownJob?.cancel()
+        markdownJob = null
     }
 
     // --- Panels ---
@@ -1299,7 +2156,14 @@ class MainViewModel(
     // --- Shell ---
 
     fun setWideLayout(wide: Boolean) {
-        _state.update { it.copy(isWide = wide) }
+        _state.update { st ->
+            val preview = st.markdownPreview
+            if (preview != null && !wide && !preview.fullScreen) {
+                st.copy(isWide = wide, markdownPreview = preview.copy(fullScreen = true))
+            } else {
+                st.copy(isWide = wide)
+            }
+        }
     }
 
     fun setDrawerOpen(open: Boolean) {
@@ -2103,6 +2967,9 @@ class MainViewModel(
             scheduleLint(path, tab.kind, text)
             refreshStructure(path)
         }
+        if (_state.value.markdownPreview?.path == path) {
+            showMarkdownPreview(path, text)
+        }
     }
 
     private fun schedulePersistSession() {
@@ -2323,6 +3190,8 @@ class MainViewModel(
         lintJob?.cancel()
         completionJob?.cancel()
         structureJob?.cancel()
+        markdownJob?.cancel()
+        markdownJob = null
         terminalJobs.values.forEach { it.cancel() }
         terminalJobs.clear()
         saveCoordinator.cancelAll()
@@ -2338,10 +3207,14 @@ class MainViewModel(
         const val POLL_INTERVAL_MS = 3000L
         const val MAX_FIND_IN_FILES_RESULTS = 300
         const val MAX_FIND_IN_FILES_FILE_BYTES = 600L * 1024L
+        const val MAX_IMPORT_FILES = 500
+        const val MAX_IMPORT_FILE_BYTES = 25 * 1024 * 1024
+        const val MAX_ZIP_IMPORT_BYTES = 32 * 1024 * 1024
 
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 MainViewModel(
+                    container.appContext,
                     container.settingsRepository,
                     container.projectRepository,
                     container.workspaceSyncer,

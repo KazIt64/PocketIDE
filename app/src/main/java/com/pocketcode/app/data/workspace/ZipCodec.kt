@@ -28,9 +28,15 @@ object ZipCodec {
      * Reads all entries from a ZIP byte array.
      *
      * Throws [ZipSlipException] if any entry path escapes the target directory
-     * (Zip Slip protection).
+     * (Zip Slip protection) and [ZipTooLargeException] when the archive exceeds
+     * the entry/size limits (zip-bomb protection).
      */
-    fun readZip(bytes: ByteArray): ZipContents {
+    fun readZip(
+        bytes: ByteArray,
+        maxEntries: Int = ZipImportPlanner.MAX_ENTRIES,
+        maxEntryBytes: Long = ZipImportPlanner.MAX_ENTRY_BYTES,
+        maxTotalBytes: Long = ZipImportPlanner.MAX_TOTAL_BYTES,
+    ): ZipContents {
         val entries = LinkedHashMap<String, ByteArray>()
         val tempFile = File.createTempFile("zipcodec", ".zip")
         tempFile.writeBytes(bytes)
@@ -38,17 +44,32 @@ object ZipCodec {
             val zf = ZipFile(tempFile)
             try {
                 val enumeration = zf.entries()
+                var entryCount = 0
+                var totalBytes = 0L
                 while (enumeration.hasMoreElements()) {
                     val entry = enumeration.nextElement()
                     validateEntryName(entry.name)
+                    entryCount++
+                    if (entryCount > maxEntries) {
+                        throw ZipTooLargeException("ZIP contains too many entries (max $maxEntries)")
+                    }
                     if (!entry.isDirectory) {
+                        if (entry.size > maxEntryBytes) {
+                            throw ZipTooLargeException("ZIP entry is too large: ${entry.name}")
+                        }
                         val stream: InputStream = zf.getInputStream(entry)
                         try {
                             val baos = ByteArrayOutputStream()
                             val buffer = ByteArray(8192)
+                            var entryBytes = 0L
                             while (true) {
                                 val n = stream.read(buffer)
                                 if (n == -1) break
+                                entryBytes += n
+                                totalBytes += n
+                                if (entryBytes > maxEntryBytes || totalBytes > maxTotalBytes) {
+                                    throw ZipTooLargeException("ZIP contents are too large to import")
+                                }
                                 baos.write(buffer, 0, n)
                             }
                             entries[entry.name] = baos.toByteArray()
@@ -146,4 +167,7 @@ object ZipCodec {
 
     /** Thrown when a ZIP entry would escape the extraction directory (Zip Slip). */
     class ZipSlipException(message: String) : IOException(message)
+
+    /** Thrown when an archive exceeds safe entry/size limits. */
+    class ZipTooLargeException(message: String) : IOException(message)
 }

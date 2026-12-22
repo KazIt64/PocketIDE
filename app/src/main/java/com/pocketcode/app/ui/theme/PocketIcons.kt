@@ -145,4 +145,51 @@ object PocketIcons {
     val Function = strokeIcon("Function", "M4 16l2.5-8.5L11 13.5l2.5-8.5L18 4.5")
     val Field = strokeIcon("Field", "M12 5v14M5 12h14", "M12 5l7 7M12 19l7-7")
     val Keyword = strokeIcon("Keyword", "M12 8l4 4m0 0l-4 4m4-4H3v2h18V4h-4m0 0l4 4m0 0l-4 4")
+    val Eye = strokeIcon(
+        "Eye",
+        "M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z",
+        "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
+    )
+    val EyeOff = strokeIcon(
+        "EyeOff",
+        "M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z",
+        "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
+        "m4 4 16 16",
+    )
+    val Import = strokeIcon("Import", "M12 4v11M7.5 10.5 12 15l4.5-4.5", "M4 19h16")
+    val Export = strokeIcon("Export", "M12 15V4M7.5 8.5 12 4l4.5 4.5", "M4 19h16")
+    val Archive = strokeIcon(
+        "Archive",
+        "M4 5h16v14H4z",
+        "M4 9h16",
+        "M10 5v2m0 2v2m0 2v2",
+    )
+    val Copy = strokeIcon("Copy", "M9 9h10v10H9z", "M5 15V5h10")
+    val Duplicate = strokeIcon(
+        "Duplicate",
+        "M8 8h11v11H8z",
+        "M5 16V5h11",
+        "M11 13.5h5M13.5 11v5",
+    )
+    val Cut = strokeIcon(
+        "Cut",
+        "M6 4l12 14M18 4 6 18",
+        "M6 16a2 2 0 1 0 0 4a2 2 0 1 0 0-4",
+        "M18 16a2 2 0 1 0 0 4a2 2 0 1 0 0-4",
+    )
+    val Paste = strokeIcon(
+        "Paste",
+        "M8 5h8v3H8z",
+        "M6 7H4v13h16V7h-2",
+        "M8 12h8M8 16h5",
+    )
+    val Share = strokeIcon("Share", "M12 16V4M7.5 8.5 12 4l4.5 4.5", "M5 14v5h14v-5")
+    val Maximize = strokeIcon(
+        "Maximize",
+        "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+    )
+    val Minimize = strokeIcon(
+        "Minimize",
+        "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5",
+    )
 }

@@ -1,7 +1,8 @@
 package com.pocketcode.app.ui.files
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,12 +32,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pocketcode.app.data.projects.ProjectFile
+import com.pocketcode.app.data.workspace.MarkdownLinks
 import com.pocketcode.app.ui.MainUiState
 import com.pocketcode.app.ui.MainViewModel
 import com.pocketcode.app.ui.theme.HorizontalDividerLine
@@ -109,49 +111,151 @@ fun FileTreePanel(vm: MainViewModel, state: MainUiState) {
         buildVisibleTreeRows(state.files, state.expandedDirs, state.settings.showHidden)
     }
     var menuFor by remember { mutableStateOf<String?>(null) }
+    var moreMenu by remember { mutableStateOf(false) }
+    val selection = state.selectedPaths
 
     Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 10.dp, end = 4.dp, top = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = state.project?.name ?: "",
-                color = colors.dm,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            PocketIconButton(
-                icon = PocketIcons.FilePlus,
-                contentDescription = "New file",
-                onClick = { vm.openNewFileDialog(state.selectedDir) },
-                size = 40.dp,
-                iconSize = 19.dp,
-            )
-            PocketIconButton(
-                icon = PocketIcons.FolderPlus,
-                contentDescription = "New folder",
-                onClick = { vm.openNewFolderDialog(state.selectedDir) },
-                size = 40.dp,
-                iconSize = 19.dp,
-            )
-            PocketIconButton(
-                icon = PocketIcons.Refresh,
-                contentDescription = "Refresh files",
-                onClick = { vm.refreshTree() },
-                size = 40.dp,
-                iconSize = 18.dp,
-            )
+        if (selection.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${selection.size} selected",
+                    color = colors.fg,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                PocketIconButton(
+                    icon = PocketIcons.Copy,
+                    contentDescription = "Copy selected",
+                    onClick = { vm.copySelection() },
+                    size = 40.dp,
+                    iconSize = 18.dp,
+                )
+                PocketIconButton(
+                    icon = PocketIcons.Cut,
+                    contentDescription = "Cut selected",
+                    onClick = { vm.cutSelection() },
+                    size = 40.dp,
+                    iconSize = 18.dp,
+                )
+                PocketIconButton(
+                    icon = PocketIcons.Trash,
+                    contentDescription = "Delete selected",
+                    onClick = { vm.deleteSelection() },
+                    tint = colors.danger,
+                    size = 40.dp,
+                    iconSize = 18.dp,
+                )
+                PocketIconButton(
+                    icon = PocketIcons.Close,
+                    contentDescription = "Clear selection",
+                    onClick = { vm.clearSelection() },
+                    size = 40.dp,
+                    iconSize = 16.dp,
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 4.dp, top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = state.project?.name ?: "",
+                    color = colors.dm,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                PocketIconButton(
+                    icon = PocketIcons.FilePlus,
+                    contentDescription = "New file",
+                    onClick = { vm.openNewFileDialog(state.selectedDir) },
+                    size = 40.dp,
+                    iconSize = 19.dp,
+                )
+                PocketIconButton(
+                    icon = PocketIcons.FolderPlus,
+                    contentDescription = "New folder",
+                    onClick = { vm.openNewFolderDialog(state.selectedDir) },
+                    size = 40.dp,
+                    iconSize = 19.dp,
+                )
+                PocketIconButton(
+                    icon = if (state.settings.showHidden) PocketIcons.EyeOff else PocketIcons.Eye,
+                    contentDescription = if (state.settings.showHidden) "Hide hidden files" else "Show hidden files",
+                    onClick = { vm.toggleHiddenFiles() },
+                    active = state.settings.showHidden,
+                    size = 40.dp,
+                    iconSize = 18.dp,
+                )
+                Box {
+                    PocketIconButton(
+                        icon = PocketIcons.More,
+                        contentDescription = "Import, export and refresh",
+                        onClick = { moreMenu = true },
+                        size = 40.dp,
+                        iconSize = 17.dp,
+                    )
+                    DropdownMenu(
+                        expanded = moreMenu,
+                        onDismissRequest = { moreMenu = false },
+                        containerColor = colors.pn,
+                    ) {
+                        val close = { moreMenu = false }
+                        PocketMenuItem("Import files…", { close(); vm.requestImportFiles() }, icon = PocketIcons.Import)
+                        PocketMenuItem("Import ZIP…", { close(); vm.requestImportZip() }, icon = PocketIcons.Archive)
+                        PocketMenuItem(
+                            "Export project ZIP…",
+                            { close(); vm.requestExportZip("") },
+                            icon = PocketIcons.Export,
+                        )
+                        HorizontalDivider(color = colors.ln)
+                        PocketMenuItem("Refresh files", { close(); vm.refreshTree() }, icon = PocketIcons.Refresh)
+                    }
+                }
+            }
+        }
+        if (state.clipboard != null) {
+            val cb = state.clipboard
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.pn2)
+                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${if (cb.cut) "Cut" else "Copied"} ${cb.paths.size} item${if (cb.paths.size == 1) "" else "s"}",
+                    color = colors.dm,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                PocketButton("Paste", { vm.pasteClipboard() }, height = 36.dp)
+                PocketIconButton(
+                    icon = PocketIcons.Close,
+                    contentDescription = "Clear clipboard",
+                    onClick = { vm.clearClipboard() },
+                    size = 36.dp,
+                    iconSize = 14.dp,
+                )
+            }
         }
         Text(
             text = if (state.selectedDir.isEmpty()) {
-                "New files go in the project root · tap a folder to change"
+                "New files and imports go in the project root · tap a folder to change"
             } else {
-                "New files go in /${state.selectedDir}"
+                "New files and imports go in /${state.selectedDir}"
             },
             color = colors.dm,
             style = MaterialTheme.typography.bodySmall,
@@ -178,7 +282,7 @@ fun FileTreePanel(vm: MainViewModel, state: MainUiState) {
                 Text("This folder is empty", color = colors.fg, style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.size(4.dp))
                 Text(
-                    text = "Create a file or folder to get started.",
+                    text = "Create a file or import one to get started.",
                     color = colors.dm,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -186,6 +290,11 @@ fun FileTreePanel(vm: MainViewModel, state: MainUiState) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PocketButton("New file", { vm.openNewFileDialog(state.selectedDir) }, primary = true, height = 42.dp)
                     PocketButton("New folder", { vm.openNewFolderDialog(state.selectedDir) }, height = 42.dp)
+                }
+                Spacer(Modifier.size(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PocketButton("Import files", { vm.requestImportFiles() }, height = 42.dp)
+                    PocketButton("Import ZIP", { vm.requestImportZip() }, height = 42.dp)
                 }
             }
         } else {
@@ -204,6 +313,7 @@ fun FileTreePanel(vm: MainViewModel, state: MainUiState) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TreeRowItem(
     row: TreeRow,
@@ -217,25 +327,35 @@ private fun TreeRowItem(
     val isDir = row.isDir
     val expanded = file.path in state.expandedDirs
     val tab = if (isDir) null else state.tabs.firstOrNull { it.path == file.path }
+    val selected = file.path in state.selectedPaths
+    val selectionMode = state.selectedPaths.isNotEmpty()
     val rowBackground = when {
+        selected -> colors.ac.copy(alpha = 0.20f)
         !isDir && state.activePath == file.path -> colors.pn2
         isDir && state.selectedDir == file.path -> colors.pn2.copy(alpha = 0.55f)
         else -> Color.Transparent
     }
+    val isMarkdown = !isDir && MarkdownLinks.hasMarkdownExtension(file.path)
+    val multiSelected = selected && state.selectedPaths.size > 1
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 44.dp)
             .background(rowBackground)
-            .clickable {
-                if (isDir) {
-                    vm.selectDirectory(file.path)
-                    vm.toggleDir(file.path)
-                } else {
-                    vm.openFile(file.path)
-                }
-            }
+            .combinedClickable(
+                onClick = {
+                    if (selectionMode) {
+                        vm.toggleSelection(file.path)
+                    } else if (isDir) {
+                        vm.selectDirectory(file.path)
+                        vm.toggleDir(file.path)
+                    } else {
+                        vm.openFile(file.path)
+                    }
+                },
+                onLongClick = { vm.beginSelection(file.path) },
+            )
             .padding(start = (6 + row.depth * 14).dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -260,7 +380,7 @@ private fun TreeRowItem(
             Icon(
                 imageVector = PocketIcons.File,
                 contentDescription = null,
-                tint = colors.dm,
+                tint = if (selected) colors.ac else colors.dm,
                 modifier = Modifier.size(15.dp),
             )
         }
@@ -275,6 +395,15 @@ private fun TreeRowItem(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (selected) {
+            Icon(
+                imageVector = PocketIcons.Check,
+                contentDescription = "Selected",
+                tint = colors.ac,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+        }
         if (tab?.dirty == true) {
             Box(
                 modifier = Modifier
@@ -303,13 +432,43 @@ private fun TreeRowItem(
                         vm.openFile(file.path)
                     }, icon = PocketIcons.FileCode)
                 }
+                if (isMarkdown) {
+                    PocketMenuItem("Preview Markdown", {
+                        onMenuChange(false)
+                        vm.openMarkdownPreview(file.path)
+                    }, icon = PocketIcons.Eye)
+                }
                 PocketMenuItem("Rename…", {
                     onMenuChange(false)
                     vm.openRenameDialog(file.path)
                 }, icon = PocketIcons.Edit)
+                PocketMenuItem("Duplicate", {
+                    onMenuChange(false)
+                    vm.duplicatePath(file.path)
+                }, icon = PocketIcons.Duplicate)
+                PocketMenuItem("Copy", {
+                    onMenuChange(false)
+                    vm.setClipboardFor(file.path, cut = false)
+                }, icon = PocketIcons.Copy)
+                PocketMenuItem("Cut", {
+                    onMenuChange(false)
+                    vm.setClipboardFor(file.path, cut = true)
+                }, icon = PocketIcons.Cut)
+                PocketMenuItem("Copy path", {
+                    onMenuChange(false)
+                    vm.copyPathText(file.path)
+                }, icon = PocketIcons.Paste)
+                PocketMenuItem("Share", {
+                    onMenuChange(false)
+                    vm.sharePath(file.path)
+                }, icon = PocketIcons.Share)
+                PocketMenuItem("Export ZIP…", {
+                    onMenuChange(false)
+                    vm.requestExportZip(file.path)
+                }, icon = PocketIcons.Export)
                 PocketMenuItem("Delete…", {
                     onMenuChange(false)
-                    vm.openDeleteConfirm(file.path)
+                    if (multiSelected) vm.openDeleteSelectionConfirm() else vm.openDeleteConfirm(file.path)
                 }, icon = PocketIcons.Trash, destructive = true)
             }
         }

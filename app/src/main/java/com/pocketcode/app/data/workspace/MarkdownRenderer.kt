@@ -15,8 +15,10 @@ object MarkdownRenderer {
     private val ATX_HEADING = Regex("^#{1,6}\\s+(.*)$")
     private val BOLD = Regex("\\*\\*(.+?)\\*\\*")
     private val ITALIC = Regex("\\*(.+?)\\*")
+    private val STRIKETHROUGH = Regex("~~(.+?)~~")
     private val CODE_SPAN = Regex("`([^`]+)`")
     private val FENCED_BLOCK_START = Regex("^```(\\w*)\\s*$")
+    private val IMAGE = Regex("!\\[([^\\]]*)\\]\\(([^\\)]+)\\)")
     private val LINK = Regex("\\[([^\\]]+)\\]\\(([^\\)]+)\\)")
     private val UNORDERED_LIST = Regex("^[-*+]\\s+(.*)$")
     private val ORDERED_LIST = Regex("^\\d+\\.\\s+(.*)$")
@@ -29,14 +31,15 @@ object MarkdownRenderer {
      * Render [markdown] to a complete HTML document.
      *
      * @param markdown the markdown source text
+     * @param darkTheme use the Darcula palette for the preview
      * @return HTML string (full document with basic styling)
      */
-    fun render(markdown: String): String {
+    fun render(markdown: String, darkTheme: Boolean = false): String {
         if (markdown.isBlank()) {
             return ""
         }
         val body = buildBlock(markdown.lines())
-        return wrapHtml(body)
+        return wrapHtml(body, darkTheme)
     }
 
     private fun buildBlock(lines: List<String>): String {
@@ -181,10 +184,18 @@ object MarkdownRenderer {
         var result = text
         // Code spans first (protect content from other inline parsing)
         result = CODE_SPAN.replace(result) { "<code>${escapeHtml(it.groupValues[1])}</code>" }
+        // Images before links: ![alt](src) would otherwise leave a stray '!'.
+        result = IMAGE.replace(result) {
+            val alt = escapeHtml(it.groupValues[1])
+            val src = escapeHtml(it.groupValues[2])
+            "<img src=\"$src\" alt=\"$alt\" loading=\"lazy\">"
+        }
         // Bold
         result = BOLD.replace(result) { "<strong>${it.groupValues[1]}</strong>" }
         // Italic
         result = ITALIC.replace(result) { "<em>${it.groupValues[1]}</em>" }
+        // Strikethrough (GFM)
+        result = STRIKETHROUGH.replace(result) { "<del>${it.groupValues[1]}</del>" }
         // Links
         result = LINK.replace(result) { "<a href=\"${escapeHtml(it.groupValues[2])}\">${it.groupValues[1]}</a>" }
         return result
@@ -198,30 +209,39 @@ object MarkdownRenderer {
             .replace("\"", "&quot;")
     }
 
-    private fun wrapHtml(body: String): String {
+    private fun wrapHtml(body: String, darkTheme: Boolean): String {
+        val text = if (darkTheme) "#d4d4d4" else "#333"
+        val muted = if (darkTheme) "#8b949e" else "#6a737d"
+        val bg = if (darkTheme) "#1e1f22" else "#fff"
+        val panel = if (darkTheme) "#2b2d30" else "#f6f8fa"
+        val border = if (darkTheme) "#43454a" else "#dfe2e5"
+        val rule = if (darkTheme) "#3c3f41" else "#eaecef"
+        val link = if (darkTheme) "#6ba6ff" else "#0366d6"
         return """<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
+:root { color-scheme: ${if (darkTheme) "dark" else "light"}; }
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   font-size: 16px;
   line-height: 1.6;
-  color: #333;
+  color: $text;
   padding: 16px;
-  background: #fff;
+  background: $bg;
+  word-wrap: break-word;
 }
 code {
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
   font-size: 0.9em;
-  background: #f6f8fa;
+  background: $panel;
   padding: 0.2em 0.4em;
   border-radius: 3px;
 }
 pre {
-  background: #f6f8fa;
+  background: $panel;
   padding: 16px;
   border-radius: 6px;
   overflow: auto;
@@ -231,7 +251,7 @@ pre code {
   padding: 0;
 }
 a {
-  color: #0366d6;
+  color: $link;
   text-decoration: none;
 }
 a:hover {
@@ -242,12 +262,12 @@ h1, h2, h3, h4, h5, h6 {
   margin-bottom: 16px;
   font-weight: 600;
 }
-h1 { font-size: 2em; border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; }
-h2 { font-size: 1.5em; border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; }
+h1 { font-size: 2em; border-bottom: 1px solid $rule; padding-bottom: 0.3em; }
+h2 { font-size: 1.5em; border-bottom: 1px solid $rule; padding-bottom: 0.3em; }
 h3 { font-size: 1.25em; }
 h4 { font-size: 1em; }
 h5 { font-size: 0.875em; }
-h6 { font-size: 0.85em; color: #666; }
+h6 { font-size: 0.85em; color: $muted; }
 p {
   margin-top: 0;
   margin-bottom: 16px;
@@ -263,8 +283,8 @@ li {
 blockquote {
   margin: 0;
   padding: 0 1em;
-  color: #6a737d;
-  border-left: 0.25em solid #dfe2e5;
+  color: $muted;
+  border-left: 0.25em solid $border;
 }
 table {
   border-collapse: collapse;
@@ -273,22 +293,22 @@ table {
 }
 table th {
   font-weight: 600;
-  background: #f6f8fa;
-  border: 1px solid #dfe2e5;
+  background: $panel;
+  border: 1px solid $border;
   padding: 6px 13px;
 }
 table td {
-  border: 1px solid #dfe2e5;
+  border: 1px solid $border;
   padding: 6px 13px;
 }
 table tr:nth-child(2n) {
-  background: #f6f8fa;
+  background: $panel;
 }
 hr {
   height: 0.25em;
   border: 0;
   margin: 24px 0;
-  background-color: #eaecef;
+  background-color: $rule;
 }
 img {
   max-width: 100%;

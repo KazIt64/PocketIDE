@@ -107,6 +107,29 @@ data class ConflictUi(
     val message: String,
 )
 
+/** File-tree clipboard (copy or cut) for paste operations. */
+data class FileClipboard(
+    val paths: List<String>,
+    val cut: Boolean,
+)
+
+/** Batch import prompt shown when an imported entry collides with an existing path. */
+data class ImportConflictUi(
+    val targetPath: String,
+    val sourceName: String,
+    val index: Int,
+    val total: Int,
+    val isDirectory: Boolean = false,
+)
+
+/** Rendered Markdown preview. [baseUrl] lets WebView resolve relative images. */
+data class MarkdownPreviewUi(
+    val path: String,
+    val html: String,
+    val baseUrl: String,
+    val fullScreen: Boolean,
+)
+
 sealed interface InputAction {
     data class NewFile(val parentDir: String) : InputAction
     data class NewFolder(val parentDir: String) : InputAction
@@ -128,7 +151,7 @@ sealed interface Overlay {
         val initial: String = "",
         val hint: String = "",
     ) : Overlay
-    data class ConfirmDelete(val path: String) : Overlay
+    data class ConfirmDelete(val paths: List<String>) : Overlay
 }
 
 data class MainUiState(
@@ -150,6 +173,10 @@ data class MainUiState(
     val suggestion: SuggestionUi? = null,
     val overlay: Overlay? = null,
     val conflict: ConflictUi? = null,
+    val selectedPaths: Set<String> = emptySet(),
+    val clipboard: FileClipboard? = null,
+    val importConflict: ImportConflictUi? = null,
+    val markdownPreview: MarkdownPreviewUi? = null,
     val problems: List<LintDiagnostic> = emptyList(),
     val lintPath: String? = null,
     val newProjectTemplateId: String = "html",

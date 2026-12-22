@@ -50,6 +50,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.pocketcode.app.data.projects.ProjectFile
 import com.pocketcode.app.data.projects.Templates
 import com.pocketcode.app.data.workspace.ConflictResolution
+import com.pocketcode.app.data.workspace.ImportConflictChoice
 import com.pocketcode.app.ui.InputAction
 import com.pocketcode.app.ui.MainUiState
 import com.pocketcode.app.ui.MainViewModel
@@ -214,10 +215,13 @@ fun InputOverlay(vm: MainViewModel, overlay: Overlay.Input) {
 @Composable
 fun ConfirmDeleteOverlay(vm: MainViewModel, state: MainUiState, overlay: Overlay.ConfirmDelete) {
     val colors = LocalPocketColors.current
-    val name = overlay.path.substringAfterLast('/')
-    val isDir = state.files.firstOrNull { it.path == overlay.path }?.size == -1L
+    val paths = overlay.paths
+    val first = paths.firstOrNull() ?: return
+    val multiple = paths.size > 1
+    val name = first.substringAfterLast('/')
+    val isDir = multiple || state.files.firstOrNull { it.path == first }?.size == -1L
     OverlayFrame(
-        title = if (isDir) "Delete folder?" else "Delete file?",
+        title = if (multiple) "Delete ${paths.size} items?" else if (isDir) "Delete folder?" else "Delete file?",
         onClose = { vm.closeOverlay() },
         maxWidth = 460.dp,
     ) {
@@ -229,19 +233,19 @@ fun ConfirmDeleteOverlay(vm: MainViewModel, state: MainUiState, overlay: Overlay
                 Icon(PocketIcons.Warning, contentDescription = null, tint = colors.danger, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = overlay.path,
+                    text = if (multiple) paths.joinToString("\n") else first,
                     color = colors.fg,
                     fontFamily = com.pocketcode.app.ui.theme.LocalMonoFontFamily.current,
                     style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 2,
+                    maxLines = if (multiple) 4 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             Text(
-                text = if (isDir) {
-                    "\"$name\" and everything inside it will be deleted from your folder and the local mirror. This can't be undone."
-                } else {
-                    "\"$name\" will be deleted from your folder and the local mirror. This can't be undone."
+                text = when {
+                    multiple -> "These ${paths.size} items and their contents will be deleted from your folder and the local mirror. This can't be undone."
+                    isDir -> "\"$name\" and everything inside it will be deleted from your folder and the local mirror. This can't be undone."
+                    else -> "\"$name\" will be deleted from your folder and the local mirror. This can't be undone."
                 },
                 color = colors.dm,
                 style = MaterialTheme.typography.bodyMedium,
@@ -253,7 +257,106 @@ fun ConfirmDeleteOverlay(vm: MainViewModel, state: MainUiState, overlay: Overlay
             ) {
                 PocketButton("Cancel", { vm.closeOverlay() }, height = 44.dp)
                 Spacer(Modifier.width(8.dp))
-                PocketButton("Delete", { vm.confirmDelete(overlay.path) }, destructive = true, height = 44.dp)
+                PocketButton("Delete", { vm.confirmDelete(paths) }, destructive = true, height = 44.dp)
+            }
+        }
+    }
+}
+
+/** Batch import collision prompt: Replace / Keep both / Skip, optional apply-to-all. */
+@Composable
+fun ImportConflictDialog(vm: MainViewModel, state: MainUiState) {
+    val conflict = state.importConflict ?: return
+    val colors = LocalPocketColors.current
+    var applyAll by remember(conflict.targetPath, conflict.index) { mutableStateOf(false) }
+    val parent = conflict.targetPath.substringBeforeLast('/', "")
+    OverlayFrame(
+        title = if (conflict.isDirectory) "Folder already exists" else "File already exists",
+        onClose = { vm.cancelImport() },
+        maxWidth = 500.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.edbg)
+                    .border(1.dp, colors.ln, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(PocketIcons.Warning, contentDescription = null, tint = colors.danger, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = conflict.targetPath,
+                        color = colors.fg,
+                        fontFamily = com.pocketcode.app.ui.theme.LocalMonoFontFamily.current,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (conflict.total > 1) {
+                        Text(
+                            text = "Item ${conflict.index} of ${conflict.total}",
+                            color = colors.dm,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+            Text(
+                text = buildString {
+                    append("\"${conflict.sourceName}\" ")
+                    append(if (conflict.isDirectory) "matches a folder that already exists " else "already exists ")
+                    append(if (parent.isEmpty()) "in the project root." else "in /$parent.")
+                    if (conflict.isDirectory) append(" Choose Keep both to save the imported file with a new name.")
+                },
+                color = colors.dm,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            if (conflict.total > 1) {
+                PocketToggleChip(
+                    label = if (applyAll) "Apply to all remaining" else "Apply to all",
+                    selected = applyAll,
+                    onClick = { applyAll = !applyAll },
+                    mono = false,
+                )
+            }
+            if (!conflict.isDirectory) {
+                PocketButton(
+                    text = "Replace",
+                    onClick = { vm.resolveImportConflict(ImportConflictChoice.REPLACE, applyAll) },
+                    modifier = Modifier.fillMaxWidth(),
+                    primary = true,
+                    height = 46.dp,
+                )
+            }
+            PocketButton(
+                text = "Keep both",
+                onClick = { vm.resolveImportConflict(ImportConflictChoice.KEEP_BOTH, applyAll) },
+                modifier = Modifier.fillMaxWidth(),
+                primary = conflict.isDirectory,
+                height = 46.dp,
+            )
+            PocketButton(
+                text = "Skip",
+                onClick = { vm.resolveImportConflict(ImportConflictChoice.SKIP, applyAll) },
+                modifier = Modifier.fillMaxWidth(),
+                height = 46.dp,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PocketButton("Cancel import", { vm.cancelImport() }, height = 44.dp)
             }
         }
     }

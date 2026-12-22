@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pocketcode.app.data.workspace.MarkdownLinks
 import com.pocketcode.app.ui.MainUiState
 import com.pocketcode.app.ui.MainViewModel
 import com.pocketcode.app.ui.Panel
@@ -175,6 +176,19 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                         projectMenu = false
                         vm.requestOpenFolderPicker()
                     }, icon = PocketIcons.FolderOpen)
+                    PocketMenuItem("Import files…", {
+                        projectMenu = false
+                        vm.requestImportFiles()
+                    }, icon = PocketIcons.Import)
+                    PocketMenuItem("Import ZIP…", {
+                        projectMenu = false
+                        vm.requestImportZip()
+                    }, icon = PocketIcons.Archive)
+                    PocketMenuItem("Export project as ZIP…", {
+                        projectMenu = false
+                        vm.requestExportZip("")
+                    }, icon = PocketIcons.Export)
+                    HorizontalDivider(color = colors.ln)
                     PocketMenuItem(
                         text = if (state.projectPinned) "Unpin project" else "Pin project",
                         onClick = {
@@ -245,7 +259,22 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                     containerColor = colors.pn,
                 ) {
                     val close = { moreMenu = false }
+                    val markdown = tab != null && MarkdownLinks.hasMarkdownExtension(tab.path)
                     PocketMenuItem("Save all", { close(); vm.saveAllNow() }, icon = PocketIcons.Save, subtitle = "Ctrl+S")
+                    if (hasTab) {
+                        PocketMenuItem(
+                            text = "Share file…",
+                            onClick = { close(); vm.shareCurrentFile() },
+                            icon = PocketIcons.Share,
+                        )
+                    }
+                    if (markdown) {
+                        PocketMenuItem(
+                            text = if (state.markdownPreview?.path == tab?.path) "Close Markdown preview" else "Preview Markdown",
+                            onClick = { close(); vm.toggleMarkdownPreview() },
+                            icon = PocketIcons.Eye,
+                        )
+                    }
                     PocketMenuItem("Find in file", { close(); vm.openFindInFile(false) }, icon = PocketIcons.Search, subtitle = "Ctrl+F", enabled = hasTab)
                     PocketMenuItem("Find in files", { close(); vm.openFindInFiles(false) }, icon = PocketIcons.FolderOpen, subtitle = "Ctrl+Shift+F")
                     PocketMenuItem("Replace in project", { close(); vm.openFindInFiles(true) }, icon = PocketIcons.Edit, subtitle = "Ctrl+Shift+H")

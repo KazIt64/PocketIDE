@@ -3,6 +3,7 @@ package com.pocketcode.app.data.workspace
 import com.pocketcode.app.data.projects.FileMeta
 import com.pocketcode.app.data.projects.ProjectRepository
 import com.pocketcode.app.data.projects.SnapshotEntry
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -297,5 +299,83 @@ class WorkspaceSyncer(
         if (!repo.writeLocalText(p.id, newPath, text)) return false
         enqueuePush(scope, newPath)
         return true
+    }
+
+    /**
+     * Writes imported bytes into the mirror and queues the SAF push.
+     * Used by multi-file and ZIP imports so all mutations still go through the syncer.
+     */
+    suspend fun writeNewFile(path: String, bytes: ByteArray, scope: CoroutineScope): Boolean {
+        val p = project ?: return false
+        val key = repo.sanitizeRelative(path)
+        if (key.isEmpty()) return false
+        if (!repo.writeLocalBytes(p.id, key, bytes)) return false
+        enqueuePush(scope, key)
+        return true
+    }
+
+    /**
+     * Recursively copies a mirror file or folder to [destinationPath] and queues
+     * pushes for every copied file. Returns the number of files written, or -1
+     * when the source is missing or the destination already exists.
+     */
+    suspend fun copyTree(sourcePath: String, destinationPath: String, scope: CoroutineScope): Int {
+        val p = project ?: return -1
+        val sourceKey = repo.sanitizeRelative(sourcePath)
+        val destinationKey = repo.sanitizeRelative(destinationPath)
+        if (sourceKey.isEmpty() || destinationKey.isEmpty()) return -1
+        return withContext(io) {
+            val source = try {
+                repo.mirrorFile(p.id, sourceKey)
+            } catch (_: Exception) {
+                return@withContext -1
+            }
+            if (!source.exists()) return@withContext -1
+            val destination = try {
+                repo.mirrorFile(p.id, destinationKey)
+            } catch (_: Exception) {
+                return@withContext -1
+            }
+            if (destination.exists()) return@withContext -1
+
+            if (source.isFile) {
+                val bytes = try {
+                    source.readBytes()
+                } catch (_: Exception) {
+                    return@withContext -1
+                }
+                if (!repo.writeLocalBytes(p.id, destinationKey, bytes)) return@withContext -1
+                enqueuePush(scope, destinationKey)
+                return@withContext 1
+            }
+
+            var copied = 0
+            repo.createLocalDir(p.id, destinationKey)
+            val rootPath = source.toPath()
+            source.walkTopDown().forEach { file ->
+                val relative = rootPath.relativize(file.toPath()).toString().replace(File.separatorChar, '/')
+                if (relative.isEmpty()) return@forEach
+                val target = FileOpsPlanner.joinPath(destinationKey, relative)
+                if (file.isDirectory) {
+                    repo.createLocalDir(p.id, target)
+                    // Preserve empty folders in the SAF tree as well; files push their own parents.
+                    if (file.listFiles()?.isEmpty() == true) {
+                        repo.createRemoteDir(p.uri, target)
+                    }
+                    return@forEach
+                }
+                if (!file.isFile) return@forEach
+                val bytes = try {
+                    file.readBytes()
+                } catch (_: Exception) {
+                    return@forEach
+                }
+                if (repo.writeLocalBytes(p.id, target, bytes)) {
+                    enqueuePush(scope, target)
+                    copied++
+                }
+            }
+            copied
+        }
     }
 }

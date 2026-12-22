@@ -70,6 +70,26 @@ class ZipCodecTest {
     }
 
     @Test
+    fun readZipEnforcesSizeAndEntryLimits() {
+        val nested = (0 until 20).associate { "dir/file$it.txt" to ByteArray(1024) { i -> i.toByte() } }
+        val zip = ZipCodec.writeZipBytes(nested)
+        try {
+            ZipCodec.readZip(zip, maxEntryBytes = 512, maxTotalBytes = 10_000)
+            throw AssertionError("Expected ZipTooLargeException")
+        } catch (_: ZipCodec.ZipTooLargeException) {
+            // expected
+        }
+        try {
+            ZipCodec.readZip(zip, maxEntries = 5, maxEntryBytes = 2_000, maxTotalBytes = 100_000)
+            throw AssertionError("Expected ZipTooLargeException")
+        } catch (_: ZipCodec.ZipTooLargeException) {
+            // expected
+        }
+        val ok = ZipCodec.readZip(zip, maxEntries = 25, maxEntryBytes = 2_000, maxTotalBytes = 100_000)
+        assertEquals(20, ok.entries.size)
+    }
+
+    @Test
     fun directoryEntriesIgnored() {
         val baos = java.io.ByteArrayOutputStream()
         java.util.zip.ZipOutputStream(baos).use { zos ->

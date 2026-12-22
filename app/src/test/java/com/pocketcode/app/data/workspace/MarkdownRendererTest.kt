@@ -46,6 +46,26 @@ class MarkdownRendererTest {
     }
 
     @Test
+    fun imageRendersWithAltText() {
+        val html = MarkdownRenderer.render("![Logo](images/logo.png)")
+        assertTrue(html.contains("<img src=\"images/logo.png\" alt=\"Logo\""))
+        assertTrue(!html.contains("!&lt;"))
+    }
+
+    @Test
+    fun strikethroughRenders() {
+        val html = MarkdownRenderer.render("~~old~~")
+        assertTrue(html.contains("<del>old</del>"))
+    }
+
+    @Test
+    fun darkThemeUsesDarkBackground() {
+        val html = MarkdownRenderer.render("# Title", darkTheme = true)
+        assertTrue(html.contains("background: #1e1f22"))
+        assertTrue(html.contains("color-scheme: dark"))
+    }
+
+    @Test
     fun unorderedListRenders() {
         val html = MarkdownRenderer.render("- item 1\n- item 2")
         assertTrue(html.contains("<ul>"))

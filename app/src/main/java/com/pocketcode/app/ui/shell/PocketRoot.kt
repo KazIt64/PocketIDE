@@ -59,9 +59,11 @@ import com.pocketcode.app.ui.Overlay
 import com.pocketcode.app.ui.Panel
 import com.pocketcode.app.ui.dialogs.ConfirmDeleteOverlay
 import com.pocketcode.app.ui.dialogs.ConflictDialog
+import com.pocketcode.app.ui.dialogs.ImportConflictDialog
 import com.pocketcode.app.ui.dialogs.InputOverlay
 import com.pocketcode.app.ui.dialogs.PocketBanners
 import com.pocketcode.app.ui.editor.EditorPane
+import com.pocketcode.app.ui.editor.MarkdownPreviewFullScreen
 import com.pocketcode.app.ui.files.FileTreePanel
 import com.pocketcode.app.ui.panels.CompletionOverlay
 import com.pocketcode.app.ui.panels.PanelBody
@@ -104,14 +106,56 @@ fun PocketRoot(vm: MainViewModel) {
     ) { uri ->
         vm.onFolderPicked(uri)
     }
+    val importFilesPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        vm.onImportFilesPicked(uris)
+    }
+    val importZipPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        vm.onImportZipPicked(uri)
+    }
+    val zipExportPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        vm.onZipExportPicked(uri)
+    }
     LaunchedEffect(Unit) {
         vm.folderPickerRequests.collect {
             runCatching { folderPicker.launch(null) }
         }
     }
+    LaunchedEffect(Unit) {
+        vm.importFilesRequests.collect {
+            runCatching { importFilesPicker.launch(arrayOf("*/*")) }
+        }
+    }
+    LaunchedEffect(Unit) {
+        vm.importZipRequests.collect {
+            runCatching {
+                importZipPicker.launch(
+                    arrayOf(
+                        "application/zip",
+                        "application/x-zip-compressed",
+                        "application/x-zip",
+                        "application/octet-stream",
+                    ),
+                )
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        vm.zipExportRequests.collect { request ->
+            runCatching { zipExportPicker.launch(request.suggestedName) }
+        }
+    }
 
-    val consumesBack = state.overlay != null ||
+    val consumesBack = state.importConflict != null ||
+        state.overlay != null ||
         state.conflict != null ||
+        state.markdownPreview != null ||
+        state.selectedPaths.isNotEmpty() ||
         state.find.visible ||
         state.drawerOpen ||
         state.activePanel != null ||
@@ -133,8 +177,13 @@ fun PocketRoot(vm: MainViewModel) {
             } else {
                 CompactShell(vm, state, imeVisible)
             }
+            val preview = state.markdownPreview
+            if (preview != null && (preview.fullScreen || !state.isWide)) {
+                MarkdownPreviewFullScreen(vm, state, preview, Modifier.fillMaxSize())
+            }
             OverlayHost(vm, state)
             ConflictDialog(vm, state)
+            ImportConflictDialog(vm, state)
             CompletionOverlay(vm, state)
         }
     }
@@ -186,7 +235,12 @@ private fun CompactShell(vm: MainViewModel, state: MainUiState, imeVisible: Bool
     Box(Modifier.fillMaxSize()) {
         ModalNavigationDrawer(
             drawerState = drawerState,
-            gesturesEnabled = !imeVisible && state.activePanel == null && state.overlay == null && state.conflict == null,
+            gesturesEnabled = !imeVisible &&
+                state.activePanel == null &&
+                state.overlay == null &&
+                state.conflict == null &&
+                state.importConflict == null &&
+                state.markdownPreview == null,
             scrimColor = Color.Black.copy(alpha = 0.42f),
             drawerContent = {
                 ModalDrawerSheet(

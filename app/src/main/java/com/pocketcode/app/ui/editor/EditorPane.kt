@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,9 +53,30 @@ fun EditorPane(
 ) {
     val colors = LocalPocketColors.current
     val tab = state.activeTab
+    val preview = state.markdownPreview
     Box(modifier = modifier.fillMaxSize().background(colors.edbg)) {
         if (tab == null) {
-            EditorEmptyState(vm, state)
+            if (preview != null && state.isWide && !preview.fullScreen) {
+                MarkdownPreviewPane(vm, state, preview, Modifier.fillMaxSize())
+            } else {
+                EditorEmptyState(vm, state)
+            }
+        } else if (preview != null && state.isWide && !preview.fullScreen) {
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    if (state.find.visible) {
+                        FindInFileBar(vm, state)
+                    }
+                    SoraEditorHost(vm, Modifier.weight(1f).fillMaxWidth())
+                }
+                Box(Modifier.width(1.dp).fillMaxHeight().background(colors.ln))
+                MarkdownPreviewPane(
+                    vm = vm,
+                    state = state,
+                    preview = preview,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
         } else {
             Column(Modifier.fillMaxSize()) {
                 if (state.find.visible) {
