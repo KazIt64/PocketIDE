@@ -11,6 +11,11 @@ val keystoreProperties = Properties().apply {
     val file = rootProject.file("keystore.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
+val releaseStoreFile = (keystoreProperties.getProperty("storeFile")
+    ?: System.getenv("RELEASE_KEYSTORE_PATH"))
+    ?.takeIf { it.isNotBlank() }
+    ?.let { rootProject.file(it) }
+    ?.takeIf { it.exists() }
 
 android {
     namespace = "com.pocketcode.app"
@@ -44,28 +49,23 @@ android {
     }
 
     signingConfigs {
-        create("release") {
-            val storeFilePath = keystoreProperties.getProperty("storeFile")
-                ?: System.getenv("RELEASE_KEYSTORE_PATH")
-            val storeFileCandidate = storeFilePath?.takeIf { it.isNotBlank() }?.let { rootProject.file(it) }
-            if (storeFileCandidate != null && storeFileCandidate.exists()) {
-                storeFile = storeFileCandidate
+        if (releaseStoreFile != null) {
+            create("release") {
+                storeFile = releaseStoreFile
                 storePassword = keystoreProperties.getProperty("storePassword")
                     ?: System.getenv("RELEASE_KEYSTORE_PASSWORD")
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                     ?: System.getenv("RELEASE_KEY_ALIAS")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
                     ?: System.getenv("RELEASE_KEY_PASSWORD")
-            } else {
-                // Fall back to the debug key so CI releases stay installable without secrets.
-                initWith(getByName("debug"))
             }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            // Fall back to the debug key so CI releases stay installable without secrets.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
