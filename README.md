@@ -8,7 +8,7 @@ SQL runs out of the box. Other languages only run if their tools (node, python3,
 
     ./gradlew assembleDebug
 
-Needs Android SDK 35. Runs on Android 7.0 and up.
+Needs JDK 17 and Android SDK 35. Runs on Android 7.0 and up.
 
 ## License
 
