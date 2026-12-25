@@ -481,7 +481,7 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
-                    text = "PocketIDE 1.6.0 (20)",
+                    text = "PocketIDE 1.6.1 (21)",
                     color = colors.fg,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,

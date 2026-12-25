@@ -1,5 +1,6 @@
 package com.pocketcode.app.ui.welcome
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,12 +26,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pocketcode.app.R
 import com.pocketcode.app.data.projects.PinnedItem
 import com.pocketcode.app.data.projects.RecentProject
 import com.pocketcode.app.ui.MainUiState
@@ -88,22 +89,11 @@ fun WelcomeScreen(
 
             Spacer(Modifier.size(8.dp))
 
-            Box(
-                modifier = Modifier
-                    .size(68.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        Brush.linearGradient(listOf(colors.ac, colors.run)),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = PocketIcons.FileCode,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(34.dp),
-                )
-            }
+            Image(
+                painter = painterResource(R.drawable.ic_pocket_logo),
+                contentDescription = "PocketIDE logo",
+                modifier = Modifier.size(76.dp),
+            )
 
             Spacer(Modifier.size(14.dp))
             Text(

@@ -71,28 +71,12 @@ jobs:
 
           ### What's New
 
-          #### On-Device Run Engines
-          - Python (Chaquopy / CPython 3.12), JavaScript (Mozilla Rhino), Lua (LuaJ), SQLite and Java (ECJ + D8 + DexClassLoader) run offline with no setup
-          - Each engine runs in its own isolated process; Stop reliably terminates stuck jobs and infinite loops
-          - Run console with ANSI colors, word wrap, stdin input (including Python `input()`), and exit status
+          #### App Logo & Branding
+          - New PocketIDE launcher icon with adaptive foreground/background layers, legacy and round icons
+          - PocketIDE logo now shown on the welcome screen in both light and dark themes
 
-          #### Java Compiler Diagnostics
-          - Compile errors appear in the Run console, Problems panel and editor gutter
-          - Tap a problem to jump to the source location; diagnostics clear when the error is fixed
-
-          #### Terminal
-          - Multi-tab terminal with new/close/rename, bell indicator and ANSI colors
-          - Extra keys (Esc, Ctrl, Alt, Tab, arrows, Home/End, Del, ^C/^D), clear, per-job Stop and Stop all
-          - Sessions stay alive when switching panels and follow the editor font size
-
-          #### SQL Workspace
-          - Query tabs, schema browser, result grid, per-statement timing and history
-          - Table/List/CSV/JSON output modes, headers toggle and database path
-          - Multi-statement scripts with string/comment/trigger-aware splitting and meta commands (.tables, .schema, .mode, .headers, .open)
-
-          #### Run Mapping
-          - Per-project extension-to-engine overrides in Settings, with automatic defaults for common extensions
-          - Clear guidance for unmapped file types; online fallback is an opt-in preference reserved for a future release
+          #### Included from v1.6.0
+          - On-device Python, JavaScript, Lua, SQLite and Java engines, multi-tab terminal, SQL workspace, Java compiler diagnostics and per-project run mapping
 
           ### Install
 
@@ -100,7 +84,7 @@ jobs:
           2. Open it on your Android device and allow installs from unknown sources if asked.
 
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
-          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.5.0...${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.6.0...${TAG}
           EOF
 
       - name: Create GitHub Release
