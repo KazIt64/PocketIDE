@@ -32,6 +32,28 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- Each run engine lives in its own process so Stop can kill stuck jobs. -->
+        <service
+            android:name=".data.workspace.run.host.PythonHostService"
+            android:exported="false"
+            android:process=":engine_py" />
+        <service
+            android:name=".data.workspace.run.host.JsHostService"
+            android:exported="false"
+            android:process=":engine_js" />
+        <service
+            android:name=".data.workspace.run.host.LuaHostService"
+            android:exported="false"
+            android:process=":engine_lua" />
+        <service
+            android:name=".data.workspace.run.host.SqlHostService"
+            android:exported="false"
+            android:process=":engine_sql" />
+        <service
+            android:name=".data.workspace.run.host.JavaHostService"
+            android:exported="false"
+            android:process=":engine_java" />
     </application>
 
 </manifest>

@@ -13,6 +13,8 @@ import com.pocketcode.app.data.projects.CursorPos
 import com.pocketcode.app.data.projects.PinnedItem
 import com.pocketcode.app.data.projects.ProjectSession
 import com.pocketcode.app.data.projects.RecentProject
+import com.pocketcode.app.data.workspace.run.EngineId
+import com.pocketcode.app.data.workspace.run.LanguageMapping
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -82,6 +84,35 @@ class SettingsRepository(private val context: Context) {
     suspend fun setPreviewPort(port: Int) = update { it.copy(previewPort = port.coerceIn(1024, 65535)) }
     suspend fun setPreviewSpaFallback(enabled: Boolean) = update { it.copy(previewSpaFallback = enabled) }
     suspend fun setPreviewDevicePreset(preset: String) = update { it.copy(previewDevicePreset = preset) }
+    suspend fun setOnlineEnabled(enabled: Boolean) = update { it.copy(onlineEnabled = enabled) }
+    suspend fun setOnlineConsent(version: Int) = update { it.copy(onlineConsentVersion = version.coerceAtLeast(0)) }
+
+    suspend fun setRunMappingOverride(projectId: String?, ext: String, engineKey: String?) =
+        update { settings ->
+            val engine = EngineId.fromKey(engineKey)
+            val next = if (engineKey == null) {
+                val normalized = LanguageMapping.normalizeExt(ext)
+                val key = if (projectId != null) LanguageMapping.overrideKey(projectId, normalized) else normalized
+                settings.runMappingOverrides - key
+            } else {
+                LanguageMapping.withOverride(settings.runMappingOverrides, projectId, ext, engine)
+            }
+            settings.copy(runMappingOverrides = next)
+        }
+
+    suspend fun addSqlHistory(sql: String) =
+        update { settings ->
+            val trimmed = sql.trim()
+            if (trimmed.isEmpty()) {
+                settings
+            } else {
+                val next = (listOf(trimmed) + settings.sqlHistory.filter { it != trimmed })
+                    .take(SettingsDefaults.MAX_SQL_HISTORY)
+                settings.copy(sqlHistory = next)
+            }
+        }
+
+    suspend fun clearSqlHistory() = update { it.copy(sqlHistory = emptyList()) }
 
     suspend fun setKeyBar(kind: String, labels: List<String>) =
         update { it.copy(keyBarByLanguage = it.keyBarByLanguage + (kind to labels)) }

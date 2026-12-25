@@ -12,8 +12,6 @@ class AppContainer(val appContext: Context) {
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext) }
     val projectRepository: ProjectRepository by lazy { ProjectRepository(appContext) }
     val workspaceSyncer: WorkspaceSyncer by lazy { WorkspaceSyncer(projectRepository) }
-    val runCoordinator: RunCoordinator by lazy {
-        RunCoordinator(appContext).also { it.registerEngines() }
-    }
+    val runCoordinator: RunCoordinator by lazy { RunCoordinator(appContext) }
     val terminalEngine: TerminalEngine by lazy { TerminalEngine(appContext) }
 }

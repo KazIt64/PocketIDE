@@ -35,7 +35,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
@@ -53,14 +52,6 @@ import com.pocketcode.app.data.workspace.LintSeverity
 import com.pocketcode.app.data.workspace.run.completion.CompletionItem
 import com.pocketcode.app.data.workspace.run.completion.CompletionContext
 import com.pocketcode.app.data.workspace.run.completion.CompletionManager
-import com.pocketcode.app.data.workspace.run.EngineId
-import com.pocketcode.app.data.workspace.run.RunCoordinator
-import com.pocketcode.app.data.workspace.run.RunLine
-import com.pocketcode.app.data.workspace.run.RunSession
-import com.pocketcode.app.data.workspace.run.RunSessionState
-import com.pocketcode.app.data.workspace.run.RunStream
-import com.pocketcode.app.data.workspace.terminal.TerminalEngine
-import com.pocketcode.app.data.workspace.terminal.TerminalSession
 import com.pocketcode.app.data.workspace.SymbolKind
 import com.pocketcode.app.editor.Languages
 import com.pocketcode.app.ui.FileMatch
@@ -77,9 +68,9 @@ import com.pocketcode.app.ui.theme.PocketColors
 import com.pocketcode.app.ui.theme.PlaceholderPanel
 import com.pocketcode.app.ui.theme.PocketButton
 import com.pocketcode.app.ui.theme.PocketIconButton
-import com.pocketcode.app.ui.theme.PocketIcons
 import com.pocketcode.app.ui.theme.PocketTextField
 import com.pocketcode.app.ui.theme.PocketToggleChip
+import com.pocketcode.app.ui.theme.PocketIcons
 import com.pocketcode.app.ui.theme.formatRelativeTime
 
 fun WideTool.toPanel(): Panel = when (this) {
@@ -88,6 +79,7 @@ fun WideTool.toPanel(): Panel = when (this) {
     WideTool.SEARCH -> Panel.SEARCH
     WideTool.STRUCTURE -> Panel.STRUCTURE
     WideTool.OUTPUT -> Panel.OUTPUT
+    WideTool.TERMINAL -> Panel.TERMINAL
     WideTool.PROBLEMS -> Panel.PROBLEMS
 }
 
@@ -97,6 +89,7 @@ fun Panel.toWideTool(): WideTool = when (this) {
     Panel.SEARCH -> WideTool.SEARCH
     Panel.STRUCTURE -> WideTool.STRUCTURE
     Panel.OUTPUT -> WideTool.OUTPUT
+    Panel.TERMINAL -> WideTool.TERMINAL
     Panel.PROBLEMS -> WideTool.PROBLEMS
 }
 
@@ -109,6 +102,7 @@ fun PanelBody(panel: Panel, vm: MainViewModel, state: MainUiState) {
         Panel.SEARCH -> FindInFilesPanel(vm, state)
         Panel.STRUCTURE -> StructurePanel(vm, state)
         Panel.OUTPUT -> RunPanel(vm, state)
+        Panel.TERMINAL -> TerminalPanel(vm, state)
         Panel.PROBLEMS -> ProblemsPanel(vm, state)
     }
 }
@@ -463,9 +457,11 @@ private fun FindResultRow(match: FileMatch, onClick: () -> Unit) {
 @Composable
 fun ProblemsPanel(vm: MainViewModel, state: MainUiState) {
     val colors = LocalPocketColors.current
-    val problems = state.problems
+    val problems = state.allProblems
     val errorCount = problems.count { it.severity == LintSeverity.ERROR }
     val warningCount = problems.count { it.severity == LintSeverity.WARNING }
+    val infoCount = problems.count { it.severity == LintSeverity.INFO }
+    val activePath = state.activePath
 
     Column(Modifier.fillMaxSize()) {
         Column(
@@ -485,7 +481,11 @@ fun ProblemsPanel(vm: MainViewModel, state: MainUiState) {
                 )
                 if (problems.isNotEmpty()) {
                     Text(
-                        text = "$errorCount errors · $warningCount warnings",
+                        text = buildString {
+                            append("$errorCount error${if (errorCount == 1) "" else "s"}")
+                            append(" · $warningCount warning${if (warningCount == 1) "" else "s"}")
+                            if (infoCount > 0) append(" · $infoCount info")
+                        },
                         color = if (errorCount > 0) colors.danger else colors.ac,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
@@ -494,7 +494,11 @@ fun ProblemsPanel(vm: MainViewModel, state: MainUiState) {
             }
             if (problems.isEmpty()) {
                 HintText(
-                    if (state.lintPath == null) "Open a file to lint it." else "No problems detected.",
+                    if (activePath == null && state.compilerProblems.isEmpty()) {
+                        "Open a file to lint it."
+                    } else {
+                        "No problems detected."
+                    },
                 )
             }
         }
@@ -504,8 +508,16 @@ fun ProblemsPanel(vm: MainViewModel, state: MainUiState) {
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 contentPadding = PaddingValues(bottom = 12.dp),
             ) {
-                itemsIndexed(items = problems, key = { index, _ -> index }) { _, d ->
-                    ProblemRow(d, onClick = { vm.openProblem(d) }, colors = colors)
+                itemsIndexed(
+                    items = problems,
+                    key = { index, d -> "${d.path}:${d.line}:${d.col}:$index" },
+                ) { _, d ->
+                    ProblemRow(
+                        d = d,
+                        fallbackPath = activePath,
+                        onClick = { vm.openProblem(d) },
+                        colors = colors,
+                    )
                 }
             }
         }
@@ -513,39 +525,71 @@ fun ProblemsPanel(vm: MainViewModel, state: MainUiState) {
 }
 
 @Composable
-private fun ProblemRow(d: LintDiagnostic, onClick: () -> Unit, colors: PocketColors) {
+private fun ProblemRow(
+    d: LintDiagnostic,
+    fallbackPath: String?,
+    onClick: () -> Unit,
+    colors: PocketColors,
+) {
     val severityColor = when (d.severity) {
         LintSeverity.ERROR -> colors.danger
         LintSeverity.WARNING -> colors.ok
         LintSeverity.INFO -> colors.dm
+    }
+    val severityLabel = when (d.severity) {
+        LintSeverity.ERROR -> "error"
+        LintSeverity.WARNING -> "warning"
+        LintSeverity.INFO -> "info"
+    }
+    val path = d.path ?: fallbackPath
+    val location = buildString {
+        if (!path.isNullOrEmpty()) {
+            append(path)
+            append(':')
+        }
+        append(d.line)
+        append(':')
+        append(d.col)
     }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
     ) {
         Box(
-            modifier = Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)),
+            modifier = Modifier.padding(top = 5.dp).size(6.dp).clip(RoundedCornerShape(3.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Spacer(Modifier.size(4.dp).background(severityColor))
         }
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                text = "Line ${d.line}" + if (d.endCol != -1 && d.endCol > d.col) " · cols ${d.col}-${d.endCol - 1}" else "",
-                color = colors.dm,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = LocalMonoFontFamily.current,
-                maxLines = 1,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = location,
+                    color = colors.dm,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = LocalMonoFontFamily.current,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = severityLabel,
+                    color = severityColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
             Text(
                 text = d.message,
                 color = colors.fg,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -634,417 +678,6 @@ private fun SymbolRow(s: CodeSymbol, onClick: () -> Unit, colors: PocketColors) 
                 overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
-
-// ---------------------------------------------------------------------
-// Run / Output panel
-// ---------------------------------------------------------------------
-
-@Composable
-fun RunPanel(vm: MainViewModel, state: MainUiState) {
-    val colors = LocalPocketColors.current
-    val session = state.runSession
-    val output = state.runOutput
-    val terminals = state.terminalSessions
-    val activeTerminalId = state.activeTerminalId
-        ?.takeIf { id -> terminals.any { it.id == id } }
-        ?: terminals.lastOrNull()?.id
-    val activeTerminal = activeTerminalId?.let { id -> terminals.firstOrNull { it.id == id } }
-    val activeOutput = activeTerminalId?.let { state.terminalOutput[it] }.orEmpty()
-    val activeRunning = activeTerminalId?.let { state.terminalRunning[it] } ?: activeTerminal?.isRunning ?: false
-
-    val availableEngines = vm.availableEngines
-    val tab = state.activeTab
-    val canRun = tab != null && !tab.readOnly && vm.canRunFile(tab.path)
-    val running = session?.state == RunSessionState.RUNNING
-    var stdinText by remember { mutableStateOf("") }
-    var terminalInput by remember(activeTerminalId) { mutableStateOf("") }
-
-    Column(Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Run / Output / Terminal",
-                    color = colors.fg,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                if (availableEngines.isEmpty() && terminals.isEmpty()) {
-                    Text(
-                        text = "No engines or terminals available",
-                        color = colors.danger,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-            }
-            if (availableEngines.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for (engine in availableEngines) {
-                        val isEngineForActive = tab != null &&
-                            engine.extensions.any { ext -> tab.path.endsWith(".$ext", ignoreCase = true) }
-                        EngineBadge(
-                            label = engine.id.displayName.uppercase(),
-                            selected = isEngineForActive,
-                            colors = colors,
-                        )
-                    }
-                }
-            }
-            when {
-                tab == null -> HintText("Open a file to run it.")
-                tab.readOnly -> HintText("This file is read-only.", isError = true)
-                !canRun -> HintText("No run engine can execute this file type.", isError = true)
-                session == null -> HintText("Tap Run to execute the active file.")
-            }
-        }
-        HorizontalDividerLine()
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            if (output.isEmpty() && terminals.isEmpty()) {
-                HintText("No output yet.")
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 12.dp),
-                ) {
-                    if (output.isNotEmpty()) {
-                        item(key = "run-header") { PanelSubHeader("Run output", colors) }
-                        itemsIndexed(items = output, key = { index, _ -> "run:$index" }) { _, line ->
-                            RunLineRow(line, colors = colors)
-                        }
-                    }
-                    if (terminals.isNotEmpty()) {
-                        item(key = "term-header") { PanelSubHeader("Terminals", colors) }
-                        itemsIndexed(items = terminals, key = { _, t -> "term:${t.id}" }) { _, t ->
-                            TerminalSessionRow(
-                                session = t,
-                                selected = t.id == activeTerminalId,
-                                running = state.terminalRunning[t.id] ?: t.isRunning,
-                                onActivate = { vm.setActiveTerminal(t.id) },
-                                onClose = { vm.removeTerminalSession(t.id) },
-                                colors = colors,
-                            )
-                        }
-                        if (activeTerminal != null) {
-                            item(key = "term-console") {
-                                TerminalConsole(
-                                    session = activeTerminal,
-                                    lines = activeOutput,
-                                    running = activeRunning,
-                                    input = terminalInput,
-                                    onInputChange = { terminalInput = it },
-                                    onSend = {
-                                        if (terminalInput.isNotEmpty()) {
-                                            vm.sendTerminalInput(activeTerminal.id, terminalInput + "\n")
-                                            terminalInput = ""
-                                        }
-                                    },
-                                    colors = colors,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            if (running) {
-                CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
-                    color = colors.ac,
-                    strokeWidth = 2.dp,
-                )
-            }
-        }
-        HorizontalDividerLine()
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PocketButton(
-                text = "Run",
-                onClick = { vm.runRequested() },
-                primary = true,
-                enabled = canRun && !running,
-                height = 42.dp,
-            )
-            PocketButton(
-                text = "Stop",
-                onClick = { vm.stopRun() },
-                enabled = running,
-                height = 42.dp,
-            )
-            PocketButton(
-                text = "Clear",
-                onClick = { vm.clearRun() },
-                enabled = output.isNotEmpty(),
-                height = 42.dp,
-            )
-            Spacer(Modifier.weight(1f))
-            if (session?.exitCode != null) {
-                Text(
-                    text = "Exit code: ${session.exitCode}",
-                    color = if (session.exitCode == 0) colors.ok else colors.danger,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-        }
-        if (running) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PocketTextField(
-                    value = stdinText,
-                    onValueChange = { stdinText = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = "stdin…",
-                )
-                PocketButton(
-                    text = "Send",
-                    onClick = {
-                        vm.stdinRun(stdinText + "\n")
-                        stdinText = ""
-                    },
-                    height = 40.dp,
-                )
-            }
-        }
-        HorizontalDividerLine()
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "Terminal Sessions",
-                color = colors.fg,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium,
-            )
-            PocketButton(
-                text = "New Terminal",
-                onClick = {
-                    val project = state.project
-                    vm.createTerminalSession(
-                        "Terminal ${terminals.size + 1}",
-                        project?.mirrorDir ?: "",
-                    )
-                },
-                height = 40.dp,
-            )
-        }
-        if (terminals.isEmpty()) {
-            HintText("No terminal sessions. Tap 'New Terminal' to start one.")
-        }
-    }
-}
-
-@Composable
-private fun PanelSubHeader(text: String, colors: PocketColors) {
-    Text(
-        text = text.uppercase(),
-        color = colors.dm,
-        style = MaterialTheme.typography.labelMedium,
-        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 4.dp),
-    )
-}
-
-@Composable
-private fun EngineBadge(label: String, selected: Boolean, colors: PocketColors) {
-    val shape = RoundedCornerShape(8.dp)
-    Box(
-        modifier = Modifier
-            .heightIn(min = 32.dp)
-            .clip(shape)
-            .background(if (selected) colors.ac.copy(alpha = 0.16f) else colors.bg)
-            .border(1.dp, if (selected) colors.ac else colors.ln, shape)
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-            .semantics { contentDescription = "$label engine" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = if (selected) colors.ac else colors.dm,
-            fontFamily = LocalMonoFontFamily.current,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun TerminalConsole(
-    session: TerminalSession,
-    lines: List<String>,
-    running: Boolean,
-    input: String,
-    onInputChange: (String) -> Unit,
-    onSend: () -> Unit,
-    colors: PocketColors,
-) {
-    val shape = RoundedCornerShape(6.dp)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-            .clip(shape)
-            .background(colors.bg)
-            .border(1.dp, colors.ln, shape)
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "${session.name} · ${session.workingDir.ifEmpty { "root" }}",
-                color = colors.dm,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = LocalMonoFontFamily.current,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = if (running) "running" else "stopped",
-                color = if (running) colors.ok else colors.dm,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
-            )
-        }
-        val visible = lines.takeLast(80)
-        if (visible.isEmpty()) {
-            Text(
-                text = if (running) "Shell ready. Type a command below." else "No output yet.",
-                color = colors.dm,
-                fontFamily = LocalMonoFontFamily.current,
-                fontSize = 11.5.sp,
-            )
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 160.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                for (line in visible) {
-                    Text(
-                        text = line,
-                        color = colors.fg,
-                        fontFamily = LocalMonoFontFamily.current,
-                        fontSize = 11.5.sp,
-                    )
-                }
-            }
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            PocketTextField(
-                value = input,
-                onValueChange = onInputChange,
-                modifier = Modifier.weight(1f),
-                placeholder = "Command…",
-                onEnter = { onSend() },
-            )
-            PocketButton(
-                text = "Send",
-                onClick = onSend,
-                enabled = input.isNotEmpty(),
-                height = 40.dp,
-            )
-        }
-    }
-}
-
-@Composable
-private fun RunLineRow(line: RunLine, colors: PocketColors) {
-    val (prefix, color) = when (line.stream) {
-        RunStream.STDOUT -> Pair("", colors.fg)
-        RunStream.STDERR -> Pair("[ERR] ", colors.danger)
-        RunStream.SYSTEM -> Pair("[SYS] ", colors.dm)
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = prefix,
-            color = colors.dm,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = LocalMonoFontFamily.current,
-        )
-        Text(
-            text = line.text,
-            color = color,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = LocalMonoFontFamily.current,
-        )
-    }
-}
-
-@Composable
-private fun TerminalSessionRow(
-    session: TerminalSession,
-    selected: Boolean,
-    running: Boolean,
-    onActivate: () -> Unit,
-    onClose: () -> Unit,
-    colors: PocketColors,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (selected) colors.pn2 else colors.pn)
-            .clickable(role = Role.Button, onClick = onActivate)
-            .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = session.name,
-            color = colors.fg,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = LocalMonoFontFamily.current,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = session.workingDir,
-            color = colors.dm,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = LocalMonoFontFamily.current,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = if (running) "running" else "stopped",
-            color = if (running) colors.ok else colors.dm,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
-        )
-        Spacer(Modifier.width(4.dp))
-        PocketButton(
-            text = "×",
-            onClick = onClose,
-            height = 36.dp,
-        )
     }
 }
 

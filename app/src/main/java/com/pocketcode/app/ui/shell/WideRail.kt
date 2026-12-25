@@ -47,7 +47,8 @@ private val RAIL_ENTRIES = listOf(
     RailEntry(WideTool.RECENT, PocketIcons.History),
     RailEntry(WideTool.SEARCH, PocketIcons.Search),
     RailEntry(WideTool.STRUCTURE, PocketIcons.Box),
-    RailEntry(WideTool.OUTPUT, PocketIcons.Terminal),
+    RailEntry(WideTool.OUTPUT, PocketIcons.Play),
+    RailEntry(WideTool.TERMINAL, PocketIcons.Terminal),
     RailEntry(WideTool.PROBLEMS, PocketIcons.Warning),
 )
 
@@ -75,6 +76,13 @@ fun PocketWideRail(vm: MainViewModel, state: MainUiState) {
                 )
             }
             Spacer(Modifier.weight(1f))
+            RailButton(
+                icon = PocketIcons.Database,
+                label = "SQL workspace",
+                selected = state.overlay == com.pocketcode.app.ui.Overlay.SqlWorkspace,
+                onClick = { vm.openSqlWorkspace() },
+                isOverlayAction = true,
+            )
             RailButton(
                 icon = PocketIcons.Gear,
                 label = "Settings",

@@ -40,11 +40,12 @@ private val BOTTOM_ITEMS = listOf(
     BottomItem(Panel.RECENT, PocketIcons.History),
     BottomItem(Panel.SEARCH, PocketIcons.Search),
     BottomItem(Panel.STRUCTURE, PocketIcons.Box),
-    BottomItem(Panel.OUTPUT, PocketIcons.Terminal),
+    BottomItem(Panel.OUTPUT, PocketIcons.Play),
+    BottomItem(Panel.TERMINAL, PocketIcons.Terminal),
     BottomItem(Panel.PROBLEMS, PocketIcons.Warning),
 )
 
-/** Compact bottom navigation bar: six panels as modal bottom sheets. */
+/** Compact bottom navigation bar: seven panels as modal bottom sheets. */
 @Composable
 fun PocketBottomBar(vm: MainViewModel, state: MainUiState) {
     val colors = LocalPocketColors.current
@@ -91,7 +92,7 @@ fun PocketBottomBar(vm: MainViewModel, state: MainUiState) {
                         fontSize = 10.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
-                        overflow = TextOverflow.Clip,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

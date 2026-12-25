@@ -1,150 +1,89 @@
 package com.pocketcode.app.data.workspace.run
 
 import android.content.Context
-import com.pocketcode.app.data.workspace.terminal.TerminalEngine
-import com.pocketcode.app.data.workspace.run.CSharpEngine
-import com.pocketcode.app.data.workspace.run.CEngine
-import com.pocketcode.app.data.workspace.run.CppEngine
-import com.pocketcode.app.data.workspace.run.PerlEngine
-import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import com.pocketcode.app.data.workspace.run.host.JavaEngine
+import com.pocketcode.app.data.workspace.run.host.JsEngine
+import com.pocketcode.app.data.workspace.run.host.LuaEngine
+import com.pocketcode.app.data.workspace.run.host.PythonEngine
+import com.pocketcode.app.data.workspace.run.host.SqlEngine
+import java.io.File
+import java.util.UUID
 
 /**
- * Coordinates run engines: registry, router, and the active session.
- *
- * Exposed to the ViewModel as a single object. UI observes [session] and
- * [output] StateFlows to display the Run/Output panel.
+ * Owns the registered run engines (each running inside its own Android
+ * process) and resolves engine selection for files/projects.
  */
-class RunCoordinator(
-    private val context: Context,
-    private val io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
-) {
+class RunCoordinator(private val appContext: Context) {
 
-    private val registry = EngineRegistry()
-    private val router = EngineRouter(registry)
-    private val scope = CoroutineScope(
-        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e ->
-            val current = _session.value
-            if (current != null) {
-                _session.value = current.copy(state = RunSessionState.ERROR)
-            }
-            _output.value = _output.value + RunLine(RunStream.STDERR, "Engine error: ${e.message}")
-        },
+    private val registry = EngineRegistry(
+        listOf(
+            PythonEngine(appContext),
+            JsEngine(appContext),
+            LuaEngine(appContext),
+            SqlEngine(appContext),
+            JavaEngine(appContext),
+        ),
     )
 
-    private val _session = MutableStateFlow<RunSession?>(null)
-    val session: StateFlow<RunSession?> = _session.asStateFlow()
+    val availableIds: Set<EngineId> get() = registry.availableIds
+    val engines: List<RunEngine> get() = registry.availableEngines
 
-    private val _output = MutableStateFlow<List<RunLine>>(emptyList())
-    val output: StateFlow<List<RunLine>> = _output.asStateFlow()
+    fun engine(id: EngineId): RunEngine? = registry.engine(id)
 
-    private val mirrorJobs = ArrayList<Job>()
+    fun select(
+        extension: String,
+        project: ProjectInfo?,
+        overrides: Map<String, String>,
+        linuxAvailable: Boolean = false,
+        onlineEnabled: Boolean = false,
+        onlineConsented: Boolean = false,
+        available: Set<EngineId> = availableIds,
+    ): SelectionResult = EngineSelector.select(
+        SelectionContext(
+            extension = extension,
+            projectId = project?.id,
+            overrides = overrides,
+            availableEngines = available,
+            templateHint = project?.let { ProjectHints.templateHint(it, extension) },
+            linuxAvailable = linuxAvailable,
+            onlineEnabled = onlineEnabled,
+            onlineConsented = onlineConsented,
+        ),
+    )
 
-    /** Register all available engines. */
-    fun registerEngines() {
-        registry.register(SqlEngine(context))
-        registry.register(JsEngine(context))
-        registry.register(PythonEngine(context))
-        registry.register(LuaEngine(context))
-        registry.register(JavaEngine(context))
-        registry.register(TerminalEngine(context))
-        registry.register(CppEngine(context))
-        registry.register(CEngine(context))
-        registry.register(CSharpEngine(context))
-        registry.register(PerlEngine(context))
+    /** Project-scoped build root under app storage (never inside the synced mirror). */
+    fun buildDir(projectId: String): File {
+        val safe = projectId.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "project" }
+        return File(File(appContext.filesDir, "run-build"), safe).apply { mkdirs() }
     }
 
-    /** All registered engines. */
-    val engines: List<RunEngine> get() = registry.all()
-
-    /** Available engines. */
-    val availableEngines: List<RunEngine> get() = registry.available()
-
-    /** Router used to pick an engine for a path. */
-    val engineRouter: EngineRouter get() = router
-
-    private fun cancelMirrorJobs() {
-        mirrorJobs.forEach { it.cancel() }
-        mirrorJobs.clear()
+    suspend fun start(
+        engine: RunEngine,
+        project: ProjectInfo,
+        file: SourceFile,
+        args: List<String> = emptyList(),
+        options: Map<String, String> = emptyMap(),
+        stdinEnabled: Boolean = true,
+        timeoutMs: Long? = null,
+        runId: String = UUID.randomUUID().toString(),
+    ): RunSession {
+        val perRunBuild = File(buildDir(project.id), "run-$runId").apply { mkdirs() }
+        // Keep the SQLite file stable per project; other engines get an isolated per-run dir.
+        val build = if (engine.id == EngineId.SQL) buildDir(project.id) else perRunBuild
+        val request = RunRequest(
+            projectId = project.id,
+            workspaceDir = project.root,
+            buildDir = build,
+            stdinEnabled = stdinEnabled,
+            timeoutMs = timeoutMs,
+            options = options,
+            projectName = project.name,
+            projectFiles = project.files,
+        )
+        return engine.start(file, args, request)
     }
 
-    /**
-     * Run [path] with [code] using the best available engine.
-     * Returns the [RunSession], or null if no engine supports the file.
-     */
-    suspend fun run(path: String, code: String): RunSession? {
-        val engine = router.engineFor(path) ?: return null
-        if (!engine.isAvailable) {
-            engine.run(path, code) // emits the unavailable error
-            return null
-        }
-        cancelMirrorJobs()
-        _output.value = emptyList()
-        val session = engine.run(path, code)
-        _session.value = session
-        _output.value = session.lines
-        val finishedAt = System.currentTimeMillis()
-        // Keep mirroring late emissions (async engines), but ignore the
-        // SharedFlow replay of lines that are already in [session].
-        mirrorJobs += scope.launch {
-            engine.output.collect { line ->
-                if (line.timestampMs > finishedAt) {
-                    _output.value = _output.value + line
-                }
-            }
-        }
-        mirrorJobs += scope.launch {
-            engine.state.collect { st ->
-                val current = _session.value
-                if (current != null && current.engineId == engine.id) {
-                    _session.value = current.copy(state = st)
-                }
-            }
-        }
-        return session
-    }
-
-    /** Run the active tab's file. */
-    suspend fun runActive(path: String, code: String): RunSession? = run(path, code)
-
-    /** Send stdin to the current session's engine. */
-    suspend fun stdin(text: String) {
-        val engine = _session.value?.let { registry.get(it.engineId) } ?: return
-        engine.stdin(text)
-    }
-
-    /** Stop the current session's engine. */
-    suspend fun stop() {
-        val engineId = _session.value?.engineId ?: return
-        registry.get(engineId)?.stop()
-        _session.value = _session.value?.copy(state = RunSessionState.STOPPED)
-        cancelMirrorJobs()
-    }
-
-    /** Clear output and the current session. */
-    fun clear() {
-        cancelMirrorJobs()
-        _output.value = emptyList()
-        _session.value = null
-    }
-
-    /** Dispose all engines and cancel collector jobs. */
-    fun dispose() {
-        cancelMirrorJobs()
-        scope.cancel()
-        registry.disposeAll()
-    }
-
-    /** Called when output changes externally (e.g. engine writes directly). */
-    fun onOutputLine(line: RunLine) {
-        _output.value = _output.value + line
+    fun cleanBuildDir(projectId: String) {
+        runCatching { buildDir(projectId).deleteRecursively() }
     }
 }

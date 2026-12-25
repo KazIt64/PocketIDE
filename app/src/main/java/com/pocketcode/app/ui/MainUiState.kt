@@ -2,18 +2,17 @@ package com.pocketcode.app.ui
 
 import com.pocketcode.app.data.projects.OpenedProject
 import com.pocketcode.app.data.projects.ProjectFile
-import com.pocketcode.app.data.projects.Templates
 import com.pocketcode.app.data.settings.AppSettings
 import com.pocketcode.app.data.workspace.CodeSymbol
 import com.pocketcode.app.data.workspace.ConflictDecision
 import com.pocketcode.app.data.workspace.LintDiagnostic
-import com.pocketcode.app.data.workspace.run.completion.CompletionItem
-import com.pocketcode.app.data.workspace.run.completion.CompletionManager
-import com.pocketcode.app.data.workspace.run.completion.CompletionContext
+import com.pocketcode.app.data.workspace.run.AnsiLine
 import com.pocketcode.app.data.workspace.run.EngineId
-import com.pocketcode.app.data.workspace.run.RunLine
-import com.pocketcode.app.data.workspace.run.RunSession
-import com.pocketcode.app.data.workspace.terminal.TerminalSession
+import com.pocketcode.app.data.workspace.run.SqlMode
+import com.pocketcode.app.data.workspace.run.SqlStatementResult
+import com.pocketcode.app.data.workspace.run.SqlTableInfo
+import com.pocketcode.app.data.workspace.run.completion.CompletionItem
+import com.pocketcode.app.data.workspace.terminal.TerminalEngine
 import com.pocketcode.app.editor.Languages
 import com.pocketcode.app.editor.TextSearch
 
@@ -40,6 +39,7 @@ enum class Panel(val label: String) {
     SEARCH("Search"),
     STRUCTURE("Structure"),
     OUTPUT("Output"),
+    TERMINAL("Terminal"),
     PROBLEMS("Problems"),
 }
 
@@ -50,6 +50,7 @@ enum class WideTool(val title: String) {
     SEARCH("Find in Files"),
     STRUCTURE("Structure"),
     OUTPUT("Output"),
+    TERMINAL("Terminal"),
     PROBLEMS("Problems"),
 }
 
@@ -130,11 +131,59 @@ data class MarkdownPreviewUi(
     val fullScreen: Boolean,
 )
 
+/** State for the engine Run/Output console. Lines are ANSI-parsed for rendering. */
+data class RunConsoleUi(
+    val lines: List<AnsiLine> = emptyList(),
+    val running: Boolean = false,
+    val engineId: EngineId? = null,
+    val engineName: String = "",
+    val sourcePath: String? = null,
+    val exitCode: Int? = null,
+    val signal: Int? = null,
+    val stopped: Boolean = false,
+    val error: String? = null,
+    val guidance: String? = null,
+    val guidanceCanEnableOnline: Boolean = false,
+    val stdinEnabled: Boolean = false,
+    val wrap: Boolean = true,
+)
+
+/** One SQL workspace script tab. */
+data class SqlTabUi(
+    val id: String,
+    val title: String,
+    val text: String = "",
+    val databasePath: String = "",
+    val sourcePath: String? = null,
+)
+
+/** SQL workspace: tabs, schema tree, results grid, timing, history and console. */
+data class SqlWorkspaceUi(
+    val tabs: List<SqlTabUi> = emptyList(),
+    val activeTabId: String? = null,
+    val running: Boolean = false,
+    val results: List<SqlStatementResult> = emptyList(),
+    val selectedResultIndex: Int = -1,
+    val schema: List<SqlTableInfo> = emptyList(),
+    val consoleLines: List<AnsiLine> = emptyList(),
+    val error: String? = null,
+    val headers: Boolean = true,
+    val mode: SqlMode = SqlMode.TABLE,
+    val dbPath: String = "",
+) {
+    val activeTab: SqlTabUi?
+        get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
+
+    val selectedResult: SqlStatementResult?
+        get() = results.getOrNull(selectedResultIndex) ?: results.lastOrNull()
+}
+
 sealed interface InputAction {
     data class NewFile(val parentDir: String) : InputAction
     data class NewFolder(val parentDir: String) : InputAction
     object NewProject : InputAction
     data class Rename(val path: String) : InputAction
+    data class RenameTerminal(val id: String) : InputAction
 }
 
 sealed interface Overlay {
@@ -145,6 +194,7 @@ sealed interface Overlay {
     data object KeyBarSettings : Overlay
     data object Settings : Overlay
     data object CssTools : Overlay
+    data object SqlWorkspace : Overlay
     data class Input(
         val action: InputAction,
         val title: String,
@@ -177,17 +227,20 @@ data class MainUiState(
     val clipboard: FileClipboard? = null,
     val importConflict: ImportConflictUi? = null,
     val markdownPreview: MarkdownPreviewUi? = null,
+    /** Lint diagnostics for the active file; each entry carries its [path]. */
     val problems: List<LintDiagnostic> = emptyList(),
     val lintPath: String? = null,
+    /** Compiler diagnostics from the last Java run (project-relative paths). */
+    val compilerProblems: List<LintDiagnostic> = emptyList(),
     val newProjectTemplateId: String = "html",
     val structure: List<CodeSymbol> = emptyList(),
     val structurePath: String? = null,
-    val runSession: RunSession? = null,
-    val runOutput: List<RunLine> = emptyList(),
-    val terminalSessions: List<TerminalSession> = emptyList(),
+    val runConsole: RunConsoleUi = RunConsoleUi(),
+    val terminalTabs: List<TerminalEngine.TabInfo> = emptyList(),
     val activeTerminalId: String? = null,
-    val terminalOutput: Map<String, List<String>> = emptyMap(),
-    val terminalRunning: Map<String, Boolean> = emptyMap(),
+    val terminalCtrl: Boolean = false,
+    val terminalAlt: Boolean = false,
+    val sqlWorkspace: SqlWorkspaceUi = SqlWorkspaceUi(),
     val completionItems: List<CompletionItem> = emptyList(),
     val completionPrefix: String = "",
     val completionLine: Int = 0,
@@ -198,6 +251,14 @@ data class MainUiState(
     val pushFailure: String? = null,
 ) {
     val activeTab: EditorTab? get() = tabs.firstOrNull { it.path == activePath }
+
+    /** Lint + compiler diagnostics shown together in Problems and the editor gutter. */
+    val allProblems: List<LintDiagnostic>
+        get() = compilerProblems + problems
+
+    /** Diagnostics relevant to a given source path (null entries apply to the active file). */
+    fun diagnosticsFor(path: String): List<LintDiagnostic> =
+        allProblems.filter { it.path == null || it.path == path }
 
     val projectPinned: Boolean
         get() = project?.let { p -> settings.pinned.any { it.id == p.uri } } == true

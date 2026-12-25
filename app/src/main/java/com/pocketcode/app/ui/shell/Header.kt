@@ -281,6 +281,7 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                     PocketMenuItem("Go to line…", { close(); vm.openGoToLine() }, icon = PocketIcons.Command, subtitle = "Ctrl+G", enabled = hasTab)
                     PocketMenuItem("Toggle comment", { close(); vm.toggleComment() }, icon = PocketIcons.Edit, subtitle = "Ctrl+/", enabled = hasTab)
                     PocketMenuItem("Close tab", { close(); vm.closeActiveTab() }, icon = PocketIcons.Close, subtitle = "Ctrl+W", enabled = hasTab)
+                    PocketMenuItem("SQL workspace", { close(); vm.openSqlWorkspace() }, icon = PocketIcons.Database)
                     HorizontalDivider(color = colors.ln)
                     PocketMenuItem("Toggle theme", { close(); vm.toggleTheme() }, icon = PocketIcons.Theme)
                     PocketMenuItem("Key bar settings…", { close(); vm.openKeyBarSettings() }, icon = PocketIcons.Keyboard)

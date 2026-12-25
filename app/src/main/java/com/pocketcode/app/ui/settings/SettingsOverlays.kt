@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -40,6 +41,9 @@ import androidx.compose.ui.unit.sp
 import com.pocketcode.app.data.settings.KeyBarConfig
 import com.pocketcode.app.data.settings.SettingsDefaults
 import com.pocketcode.app.data.settings.ThemeMode
+import com.pocketcode.app.data.workspace.run.EngineId
+import com.pocketcode.app.data.workspace.run.LanguageMapping
+import com.pocketcode.app.data.workspace.run.RunEngine
 import com.pocketcode.app.editor.Languages
 import com.pocketcode.app.ui.MainUiState
 import com.pocketcode.app.ui.MainViewModel
@@ -48,7 +52,9 @@ import com.pocketcode.app.ui.rememberAutoFocus
 import com.pocketcode.app.ui.theme.LocalMonoFontFamily
 import com.pocketcode.app.ui.theme.LocalPocketColors
 import com.pocketcode.app.ui.theme.PocketButton
+import com.pocketcode.app.ui.theme.PocketDropdownMenu
 import com.pocketcode.app.ui.theme.PocketIcons
+import com.pocketcode.app.ui.theme.PocketMenuItem
 import com.pocketcode.app.ui.theme.PocketSectionLabel
 import com.pocketcode.app.ui.theme.PocketSwitchRow
 import com.pocketcode.app.ui.theme.PocketTextField
@@ -425,13 +431,57 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                 }
             }
 
+            PocketSectionLabel("Run engines")
+            PocketSwitchRow(
+                title = "Online fallback (opt-in)",
+                checked = s.onlineEnabled,
+                onCheckedChange = { vm.setOnlineFallback(it) },
+                subtitle = "Consent for the future online execution tier. No code leaves your device in this build.",
+            )
+            val project = state.project
+            if (project == null) {
+                Text(
+                    text = "Open a project to configure its per-extension run mapping.",
+                    color = colors.dm,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            } else {
+                val available = vm.availableEngines
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Run mapping for ${project.name}",
+                        color = colors.fg,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        text = "Choose which engine runs each file extension in this project. Auto uses the template hint (e.g. Maven/Gradle → Java), then the default mapping. Unmapped types show guidance instead of running.",
+                        color = colors.dm,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                for (ext in LanguageMapping.selectableExtensions) {
+                    RunMappingRow(
+                        ext = ext,
+                        override = LanguageMapping.overrideFor(s.runMappingOverrides, project.projectId, ext),
+                        defaultEngine = LanguageMapping.defaultEngineFor(ext),
+                        available = available,
+                        onSelect = { engine -> vm.setRunMappingOverride(ext, engine?.key) },
+                    )
+                }
+            }
+
             PocketSectionLabel("About")
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
-                    text = "PocketIDE 1.4.0 (18)",
+                    text = "PocketIDE 1.6.0 (20)",
                     color = colors.fg,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
@@ -442,10 +492,92 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
+                    text = "Third-party: Chaquopy 17.2 / CPython 3.12, Mozilla Rhino 1.8 (MPL-2.0), LuaJ 3.0 (MIT), Eclipse ECJ 3.32 (EPL-2.0), R8/D8 8.7 (BSD-3-Clause), Termux terminal-emulator & terminal-view 0.118.1 (Apache-2.0).",
+                    color = colors.dm,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
                     text = "Editor: Sora Editor (LGPL-2.1). Fonts: Inter and JetBrains Mono (SIL OFL 1.1).",
                     color = colors.dm,
                     style = MaterialTheme.typography.bodySmall,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RunMappingRow(
+    ext: String,
+    override: EngineId?,
+    defaultEngine: EngineId?,
+    available: List<RunEngine>,
+    onSelect: (EngineId?) -> Unit,
+) {
+    val colors = LocalPocketColors.current
+    var menuOpen by remember { mutableStateOf(false) }
+    val validOverride = override?.takeIf { o -> available.any { it.id == o } }
+    val availableDefault = defaultEngine?.takeIf { d -> available.any { it.id == d } }
+    val autoLabel = availableDefault?.let { "Auto (${it.displayName})" } ?: "Auto (unmapped)"
+    val label = validOverride?.displayName ?: autoLabel
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = ".$ext",
+            color = colors.fg,
+            fontFamily = LocalMonoFontFamily.current,
+            fontSize = 12.5.sp,
+            modifier = Modifier.width(58.dp),
+        )
+        Box(Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .border(1.dp, if (validOverride != null) colors.ac else colors.ln, shape)
+                    .clickable(role = Role.Button) { menuOpen = true }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = label,
+                    color = colors.fg,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "▾",
+                    color = colors.dm,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            PocketDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                PocketMenuItem(
+                    text = autoLabel,
+                    onClick = {
+                        menuOpen = false
+                        onSelect(null)
+                    },
+                    icon = if (validOverride == null) PocketIcons.Check else null,
+                )
+                for (engine in available) {
+                    PocketMenuItem(
+                        text = engine.displayName,
+                        onClick = {
+                            menuOpen = false
+                            onSelect(engine.id)
+                        },
+                        icon = if (validOverride == engine.id) PocketIcons.Check else null,
+                    )
+                }
             }
         }
     }

@@ -67,6 +67,7 @@ import com.pocketcode.app.ui.editor.MarkdownPreviewFullScreen
 import com.pocketcode.app.ui.files.FileTreePanel
 import com.pocketcode.app.ui.panels.CompletionOverlay
 import com.pocketcode.app.ui.panels.PanelBody
+import com.pocketcode.app.ui.panels.SqlWorkspaceScreen
 import com.pocketcode.app.ui.search.GoToLineOverlay
 import com.pocketcode.app.ui.search.QuickOpenOverlay
 import com.pocketcode.app.ui.search.SearchEverywhereOverlay
@@ -468,6 +469,7 @@ private fun sheetTitle(panel: Panel): String = when (panel) {
     Panel.SEARCH -> "Find in Files"
     Panel.STRUCTURE -> "Structure"
     Panel.OUTPUT -> "Output"
+    Panel.TERMINAL -> "Terminal"
     Panel.PROBLEMS -> "Problems"
 }
 
@@ -481,6 +483,7 @@ private fun OverlayHost(vm: MainViewModel, state: MainUiState) {
         Overlay.KeyBarSettings -> KeyBarSettingsOverlay(vm, state)
         Overlay.Settings -> SettingsOverlay(vm, state)
         Overlay.CssTools -> CssToolsOverlay(vm, state)
+        Overlay.SqlWorkspace -> SqlWorkspaceScreen(vm, state)
         is Overlay.Input -> InputOverlay(vm, overlay)
         is Overlay.ConfirmDelete -> ConfirmDeleteOverlay(vm, state, overlay)
         null -> Unit

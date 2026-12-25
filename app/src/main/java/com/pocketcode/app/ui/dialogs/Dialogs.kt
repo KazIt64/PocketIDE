@@ -135,11 +135,14 @@ fun InputOverlay(vm: MainViewModel, overlay: Overlay.Input) {
     var value by remember(overlay) { mutableStateOf(overlay.initial) }
     val focus = rememberAutoFocus()
     val trimmed = value.trim()
-    val invalidChars = value.contains('/') || value.contains('\\') || trimmed == "." || trimmed == ".."
+    val isTerminalRename = overlay.action is InputAction.RenameTerminal
+    val invalidChars = !isTerminalRename &&
+        (value.contains('/') || value.contains('\\') || trimmed == "." || trimmed == "..")
     val showError = value.isNotEmpty() && invalidChars
-    val canSubmit = trimmed.isNotEmpty() && !invalidChars
+    val canSubmit = trimmed.isNotEmpty() && !invalidChars && trimmed.length <= 48
     val submitLabel = when (overlay.action) {
         is InputAction.Rename -> "Rename"
+        is InputAction.RenameTerminal -> "Rename"
         is InputAction.NewFile -> "Create file"
         is InputAction.NewFolder -> "Create folder"
         is InputAction.NewProject -> "Create project"
@@ -148,6 +151,7 @@ fun InputOverlay(vm: MainViewModel, overlay: Overlay.Input) {
         is InputAction.NewFile -> "File name, e.g. index.html"
         is InputAction.NewFolder -> "Folder name, e.g. src"
         is InputAction.Rename -> "New name"
+        is InputAction.RenameTerminal -> "Terminal tab title"
         is InputAction.NewProject -> "Project name, e.g. my-website"
     }
     val submit = { if (canSubmit) vm.confirmInput(overlay.action, value) }

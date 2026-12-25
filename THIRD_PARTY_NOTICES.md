@@ -38,7 +38,63 @@ Editor: replace the `io.github.Rosemoe.sora-editor:editor` dependency in
 `app/build.gradle.kts` and rebuild with `./gradlew assembleDebug`. PocketIDE's
 complete source is at https://github.com/kazIt64/PocketIDE.
 
-## Other dependencies
+## Run engines, compiler and terminal
+
+### ChaquoPy and CPython (MIT / PSF-2.0)
+
+Chaquopy Gradle plugin and Android runtime: Copyright (c) Chaquo Ltd.
+Project: https://github.com/chaquo/chaquopy
+Dependency: `com.chaquo.python` 17.2.0. Licensed under the MIT License.
+It embeds CPython 3.12, Copyright (c) Python Software Foundation, licensed
+under the Python Software Foundation License Version 2 (PSF-2.0):
+https://docs.python.org/3/license.html
+
+The Python bridge script (`app/src/main/python/pocket_runner.py`) is part of
+PocketIDE and is licensed under the MIT License.
+
+### Mozilla Rhino (MPL-2.0)
+
+Copyright (c) Mozilla and contributors.
+Project: https://github.com/mozilla/rhino
+Dependency: `org.mozilla:rhino:1.8.0`
+Licensed under the Mozilla Public License, Version 2.0:
+https://www.mozilla.org/en-US/MPL/2.0/
+
+### LuaJ (MIT)
+
+Copyright (c) 2012-2013 Luaj.org
+Project: https://github.com/luaj/luaj
+Dependency: `org.luaj:luaj-jse:3.0.1`
+Licensed under the MIT License (text below).
+
+### Eclipse Compiler for Java / ECJ (EPL-2.0)
+
+Copyright (c) Eclipse contributors and others.
+Project: https://github.com/eclipse-jdt/eclipse.jdt.core
+Dependency: `org.eclipse.jdt:ecj:3.32.0`
+Licensed under the Eclipse Public License, Version 2.0:
+https://www.eclipse.org/legal/epl-2.0/
+
+ECJ is used unmodified, linked through Gradle. Source for ECJ is available at
+the project link above.
+
+### R8 / D8 (BSD-3-Clause)
+
+Copyright (c) 2016, 2018, Google, Inc.
+Project: https://r8.googlesource.com/r8
+Dependency: `com.android.tools:r8:8.7.18`
+Licensed under the BSD 3-Clause License (text below).
+
+### Termux terminal-emulator and terminal-view (Apache-2.0)
+
+Copyright (c) Termux contributors; based on Android Terminal Emulator by
+Jack Palevich.
+Project: https://github.com/termux/termux-app
+Dependencies: `com.github.termux.termux-app:terminal-emulator:v0.118.1` and
+`com.github.termux.termux-app:terminal-view:v0.118.1`.
+Licensed under the Apache License 2.0, included at the end of this file.
+
+### AndroidX and Kotlin (Apache-2.0)
 
 AndroidX (including Compose, Activity, Lifecycle, DataStore, Core and
 DocumentFile), Jetpack Compose, Kotlin, kotlinx.coroutines and
@@ -853,3 +909,60 @@ That's all there is to it!
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+---
+
+## MIT License
+
+Copyright (c) respective authors (Chaquopy, Chaquo Ltd; LuaJ, Luaj.org)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+## BSD 3-Clause License
+
+Copyright (c) 2016, 2018, Google, Inc.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+

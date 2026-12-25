@@ -5,6 +5,8 @@ import android.graphics.Typeface
 import androidx.core.content.res.ResourcesCompat
 import com.pocketcode.app.R
 import com.pocketcode.app.data.settings.AppSettings
+import com.pocketcode.app.data.workspace.LintDiagnostic
+import com.pocketcode.app.data.workspace.LintSeverity
 import com.pocketcode.app.editor.EditorTextOps
 import com.pocketcode.app.editor.PocketColorScheme
 import com.pocketcode.app.editor.PocketLanguage
@@ -12,6 +14,9 @@ import com.pocketcode.app.editor.TextSearch
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.event.SelectionChangeEvent
 import io.github.rosemoe.sora.event.SubscriptionReceipt
+import io.github.rosemoe.sora.lang.diagnostic.DiagnosticDetail
+import io.github.rosemoe.sora.lang.diagnostic.DiagnosticRegion
+import io.github.rosemoe.sora.lang.diagnostic.DiagnosticsContainer
 import io.github.rosemoe.sora.widget.CodeEditor
 import kotlin.math.max
 import kotlin.math.min
@@ -285,6 +290,60 @@ class EditorController(val editor: SoraEditorView) {
 
     fun cursorLine(): Int = editor.cursor.leftLine
     fun cursorCol(): Int = editor.cursor.leftColumn
+
+    /**
+     * Publishes lint/compiler diagnostics to Sora's problem indicator and
+     * tooltip. Only diagnostics for [path] (or without a path) are applied.
+     */
+    fun applyDiagnostics(path: String, diagnostics: List<LintDiagnostic>) {
+        if (currentPath != path) return
+        val content = editor.text
+        val container = DiagnosticsContainer()
+        val textLength = content.length
+        if (textLength > 0) {
+            diagnostics.forEachIndexed { index, d ->
+                if (d.path != null && d.path != path) return@forEachIndexed
+                if (d.line < 1) return@forEachIndexed
+                val line = (d.line - 1).coerceIn(0, max(content.lineCount - 1, 0))
+                val lineText = content.getLine(line)
+                val lineLength = lineText.length
+                val startCol = (d.col - 1).coerceIn(0, lineLength)
+                val endCol = when {
+                    d.endCol <= 0 -> lineLength
+                    else -> d.endCol.coerceIn(startCol, lineLength)
+                }
+                var start = lineColToOffset(content, line, startCol)
+                var end = lineColToOffset(content, line, endCol)
+                if (end <= start) end = (start + 1).coerceAtMost(textLength)
+                if (start >= textLength) start = (textLength - 1).coerceAtLeast(0)
+                if (end <= start) start = (end - 1).coerceAtLeast(0)
+                if (end <= start) return@forEachIndexed
+                val severity = when (d.severity) {
+                    LintSeverity.ERROR -> DiagnosticRegion.SEVERITY_ERROR
+                    LintSeverity.WARNING -> DiagnosticRegion.SEVERITY_WARNING
+                    LintSeverity.INFO -> DiagnosticRegion.SEVERITY_TYPO
+                }
+                val detail = DiagnosticDetail(
+                    briefMessage = d.message,
+                    detailedMessage = d.message,
+                    quickfixes = emptyList(),
+                    extraData = null,
+                )
+                container.addDiagnostic(
+                    DiagnosticRegion(start, end, severity, index.toLong() + 1L, detail),
+                )
+            }
+        }
+        editor.setDiagnostics(container)
+    }
+
+    private fun lineColToOffset(content: io.github.rosemoe.sora.text.Content, line: Int, col: Int): Int {
+        var offset = 0
+        for (l in 0 until line.coerceAtMost(max(content.lineCount, 0))) {
+            offset += content.getLine(l).length + 1
+        }
+        return (offset + col).coerceIn(0, content.length)
+    }
     fun focus() {
         if (!editor.hasFocus()) editor.requestFocus()
     }

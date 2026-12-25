@@ -1,0 +1,430 @@
+package com.pocketcode.app.ui.panels
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.pocketcode.app.data.workspace.run.AnsiLine
+import com.pocketcode.app.ui.MainUiState
+import com.pocketcode.app.ui.MainViewModel
+import com.pocketcode.app.ui.theme.HorizontalDividerLine
+import com.pocketcode.app.ui.theme.LocalMonoFontFamily
+import com.pocketcode.app.ui.theme.LocalPocketColors
+import com.pocketcode.app.ui.theme.PocketButton
+import com.pocketcode.app.ui.theme.PocketIcons
+import com.pocketcode.app.ui.theme.PocketTextField
+import com.pocketcode.app.ui.theme.PocketToggleChip
+
+/**
+ * Run / Output console. Engine runs execute in isolated processes and their
+ * stdout/stderr (with ANSI colors) stream into [MainUiState.runConsole].
+ */
+@Composable
+fun RunPanel(vm: MainViewModel, state: MainUiState) {
+    val colors = LocalPocketColors.current
+    val console = state.runConsole
+    val tab = state.activeTab
+    val engineForTab = tab?.let { vm.selectedEngineFor(it.path) }
+    val canRun = tab != null && !tab.readOnly && engineForTab != null
+    val running = console.running
+    val truncatedPath = console.sourcePath?.let { it.substringAfterLast('/') }
+    var stdinText by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val lineCount = console.lines.size
+
+    LaunchedEffect(lineCount) {
+        if (lineCount > 0) runCatching { listState.scrollToItem(lineCount - 1) }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Run / Output",
+                    color = colors.fg,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+                PocketButton(
+                    text = "SQL workspace",
+                    onClick = { vm.openSqlWorkspace() },
+                    height = 38.dp,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (tab == null) {
+                    Text(
+                        text = "Open a file to run it.",
+                        color = colors.dm,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Text(
+                        text = tab.path,
+                        color = colors.fg,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = LocalMonoFontFamily.current,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    EnginePill(
+                        label = when {
+                            engineForTab != null -> engineForTab.displayName
+                            tab.readOnly -> "Read-only"
+                            else -> "No engine"
+                        },
+                        selected = engineForTab != null,
+                    )
+                }
+            }
+            if (!running && console.engineName.isNotEmpty()) {
+                val statusColor = when {
+                    console.error != null -> colors.danger
+                    console.stopped -> colors.ok
+                    console.exitCode == 0 -> colors.ok
+                    console.exitCode != null -> colors.danger
+                    console.signal != null -> colors.danger
+                    else -> colors.dm
+                }
+                val statusText = buildString {
+                    append(console.engineName)
+                    if (truncatedPath != null) append(" · $truncatedPath")
+                    if (console.stopped) append(" · stopped")
+                    if (console.signal != null) append(" · signal ${console.signal}")
+                    if (console.exitCode != null) append(" · exit ${console.exitCode}")
+                }
+                Text(
+                    text = statusText,
+                    color = statusColor,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = LocalMonoFontFamily.current,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        HorizontalDividerLine()
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            when {
+                console.guidance != null -> RunGuidance(
+                    message = console.guidance,
+                    canEnableOnline = console.guidanceCanEnableOnline,
+                    onOpenSettings = { vm.openSettings() },
+                    onDismiss = { vm.dismissRunGuidance() },
+                )
+                console.lines.isEmpty() && !running -> {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (tab == null) "No output yet." else "Tap Run to execute ${tab.path.substringAfterLast('/')}.",
+                            color = colors.dm,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = "Python, JavaScript, Lua, SQLite and Java run fully on-device. Output appears here with ANSI colors; stdin works below while a run is active.",
+                            color = colors.dm,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                console.lines.isEmpty() -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = colors.ac,
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "Starting ${console.engineName.ifEmpty { "engine" }}…",
+                            color = colors.dm,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                else -> {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "OUTPUT",
+                                color = colors.dm,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (running) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    color = colors.ac,
+                                    strokeWidth = 1.5.dp,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            PocketToggleChip(
+                                label = "Wrap",
+                                selected = console.wrap,
+                                onClick = { vm.setRunWrap(!console.wrap) },
+                                mono = false,
+                            )
+                        }
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp),
+                        ) {
+                            itemsIndexed(
+                                items = console.lines,
+                                key = { index, _ -> "run-line:$index" },
+                            ) { _, line ->
+                                AnsiLineText(
+                                    line = line,
+                                    baseColor = colors.fg,
+                                    wrap = console.wrap,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (console.error != null) {
+            Text(
+                text = console.error,
+                color = colors.danger,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+        HorizontalDividerLine()
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PocketButton(
+                text = "Run",
+                onClick = { vm.runRequested() },
+                primary = true,
+                enabled = canRun && !running,
+                height = 42.dp,
+                leadingIcon = PocketIcons.Play,
+            )
+            PocketButton(
+                text = "Stop",
+                onClick = { vm.stopRun() },
+                enabled = running,
+                height = 42.dp,
+                leadingIcon = PocketIcons.Stop,
+            )
+            PocketButton(
+                text = "Clear",
+                onClick = { vm.clearRun() },
+                enabled = console.lines.isNotEmpty() || console.error != null || console.guidance != null,
+                height = 42.dp,
+            )
+        }
+        if (running && console.stdinEnabled) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PocketTextField(
+                    value = stdinText,
+                    onValueChange = { stdinText = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = "stdin line…",
+                    onEnter = {
+                        vm.stdinRun(stdinText + "\n")
+                        stdinText = ""
+                    },
+                )
+                PocketButton(
+                    text = "Send",
+                    onClick = {
+                        vm.stdinRun(stdinText + "\n")
+                        stdinText = ""
+                    },
+                    height = 40.dp,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "Engines:",
+                color = colors.dm,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            val engines = vm.availableEngines
+            for (engine in engines) {
+                val selected = engineForTab == engine.id || console.engineId == engine.id
+                EnginePill(label = engine.id.displayName, selected = selected)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RunGuidance(
+    message: String,
+    canEnableOnline: Boolean,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalPocketColors.current
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "Can't run this file yet",
+            color = colors.fg,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Medium,
+        )
+        Text(
+            text = message,
+            color = colors.dm,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (canEnableOnline) {
+            Text(
+                text = "Online fallback is opt-in and not part of this build yet; enabling it in Settings records consent for a future release.",
+                color = colors.dm,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PocketButton(
+                text = "Open Settings",
+                onClick = onOpenSettings,
+                primary = true,
+                height = 42.dp,
+                leadingIcon = PocketIcons.Gear,
+            )
+            PocketButton(
+                text = "Dismiss",
+                onClick = onDismiss,
+                height = 42.dp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EnginePill(label: String, selected: Boolean) {
+    val colors = LocalPocketColors.current
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = Modifier
+            .heightIn(min = 26.dp)
+            .clip(shape)
+            .background(if (selected) colors.ac.copy(alpha = 0.16f) else colors.bg)
+            .border(1.dp, if (selected) colors.ac else colors.ln, shape)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) colors.ac else colors.dm,
+            fontFamily = LocalMonoFontFamily.current,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Renders one ANSI-parsed console line with 24-bit/256/16 colors and bold. */
+@Composable
+fun AnsiLineText(
+    line: AnsiLine,
+    baseColor: Color,
+    modifier: Modifier = Modifier,
+    wrap: Boolean = true,
+    fontSize: TextUnit = 12.sp,
+) {
+    val annotated: AnnotatedString = remember(line, baseColor) {
+        buildAnnotatedString {
+            if (line.spans.isEmpty()) {
+                append(" ")
+            } else {
+                for (span in line.spans) {
+                    val style = SpanStyle(
+                        color = span.style.fg?.let { Color(it) } ?: baseColor,
+                        background = span.style.bg?.let { Color(it) } ?: Color.Unspecified,
+                        fontWeight = if (span.style.bold) FontWeight.Bold else null,
+                    )
+                    withStyle(style) { append(span.text) }
+                }
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        fontFamily = LocalMonoFontFamily.current,
+        fontSize = fontSize,
+        lineHeight = fontSize * 1.35f,
+        softWrap = wrap,
+        maxLines = if (wrap) Int.MAX_VALUE else 1,
+        overflow = if (wrap) TextOverflow.Clip else TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}

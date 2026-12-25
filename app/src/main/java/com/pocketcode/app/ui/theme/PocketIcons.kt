@@ -192,4 +192,10 @@ object PocketIcons {
         "Minimize",
         "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5",
     )
+    val Database = strokeIcon(
+        "Database",
+        "M4 6c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3z",
+        "M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6",
+        "M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6",
+    )
 }

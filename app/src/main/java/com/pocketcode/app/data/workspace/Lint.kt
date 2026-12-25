@@ -10,6 +10,8 @@ data class LintDiagnostic(
     val endCol: Int,
     val severity: LintSeverity,
     val message: String,
+    /** Project-relative source path when known (compiler diagnostics, active lint file). */
+    val path: String? = null,
 )
 
 enum class LintSeverity { ERROR, WARNING, INFO }

@@ -46,14 +46,23 @@ import com.pocketcode.app.data.workspace.StructureExtractor
 import com.pocketcode.app.data.workspace.WorkspaceSyncer
 import com.pocketcode.app.data.workspace.ZipCodec
 import com.pocketcode.app.data.workspace.ZipImportPlanner
+import com.pocketcode.app.data.workspace.run.AnsiParser
+import com.pocketcode.app.data.workspace.run.EngineId
+import com.pocketcode.app.data.workspace.run.LanguageMapping
+import com.pocketcode.app.data.workspace.run.ProjectInfo
 import com.pocketcode.app.data.workspace.run.RunCoordinator
 import com.pocketcode.app.data.workspace.run.RunEngine
-import com.pocketcode.app.data.workspace.run.RunLine
+import com.pocketcode.app.data.workspace.run.RunEvent
+import com.pocketcode.app.data.workspace.run.RunSession
+import com.pocketcode.app.data.workspace.run.RunStatus
+import com.pocketcode.app.data.workspace.run.SelectionResult
+import com.pocketcode.app.data.workspace.run.SourceFile
+import com.pocketcode.app.data.workspace.run.SqlMode
+import com.pocketcode.app.data.workspace.terminal.TerminalEngine
+import com.pocketcode.app.data.workspace.terminal.TerminalKey
 import com.pocketcode.app.data.workspace.run.completion.CompletionContext
 import com.pocketcode.app.data.workspace.run.completion.CompletionItem
 import com.pocketcode.app.data.workspace.run.completion.CompletionManager
-import com.pocketcode.app.data.workspace.terminal.TerminalEngine
-import com.pocketcode.app.data.workspace.terminal.TerminalSession
 import com.pocketcode.app.editor.Abbreviations
 import com.pocketcode.app.editor.EditorTextOps
 import com.pocketcode.app.editor.InlineSuggestions
@@ -65,8 +74,11 @@ import com.pocketcode.app.ui.editor.EditorController
 import com.pocketcode.app.ui.panels.toWideTool
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
@@ -113,7 +125,15 @@ class MainViewModel(
     private var pendingNewProjectTemplateId: String = "html"
 
     private val completionManager = CompletionManager()
-    private val terminalJobs = HashMap<String, Job>()
+
+    private var activeRun: RunSession? = null
+    private var activeRunJob: Job? = null
+    private val activeRunRaw = StringBuilder()
+    private var activeRunEngine: EngineId? = null
+    private val sqlConsoleRaw = StringBuilder()
+    private var sqlTabCounter = 0
+    private var sqlRunSession: RunSession? = null
+    private var sqlRunJob: Job? = null
 
     private data class PendingImport(
         val targetPath: String,
@@ -170,6 +190,7 @@ class MainViewModel(
                     refreshOpenMarkdownPreview(settings.theme == ThemeMode.DARCULA)
                 }
                 lastAppliedSettings = settings
+                terminalEngine.setTextSizeSp(settings.fontSize)
                 if (editorChanged) applySettingsToActiveController()
             }
         }
@@ -192,16 +213,19 @@ class MainViewModel(
                 }
             }
         }
-        viewModelScope.launch {
-            runCoordinator.session.collect { session ->
-                _state.update { it.copy(runSession = session) }
+        terminalEngine.listener = { tabs, activeId ->
+            _state.update { st ->
+                val active = activeId?.takeIf { id -> tabs.any { it.id == id } }
+                st.copy(
+                    terminalTabs = tabs,
+                    activeTerminalId = active,
+                )
             }
         }
-        viewModelScope.launch {
-            runCoordinator.output.collect { lines ->
-                _state.update { it.copy(runOutput = lines) }
-            }
+        terminalEngine.modifierListener = { ctrl, alt ->
+            _state.update { it.copy(terminalCtrl = ctrl, terminalAlt = alt) }
         }
+        terminalEngine.setTextSizeSp(_state.value.settings.fontSize)
     }
 
     private val editorListener = object : EditorController.Listener {
@@ -213,6 +237,12 @@ class MainViewModel(
                 st.copy(tabs = st.tabs.map { if (it.path == path) it.copy(text = text) else it })
             }
             saveCoordinator.schedule(path, text.length)
+            if (_state.value.compilerProblems.any { it.path == path }) {
+                _state.update { st ->
+                    st.copy(compilerProblems = st.compilerProblems.filterNot { it.path == path })
+                }
+                refreshEditorDiagnostics()
+            }
             scheduleLint(path, tab.kind, text)
             refreshStructure(path)
             scheduleCompletion(path, text)
@@ -632,6 +662,7 @@ class MainViewModel(
                 conflictFingerprint = null
                 dismissedRemote.clear()
                 clearFileTransientState()
+                resetRuntimeForProjectSwitch()
                 val session = _state.value.settings.projectSessions[opened.projectId]
                 _state.update {
                     it.copy(
@@ -653,7 +684,13 @@ class MainViewModel(
                         structure = emptyList(),
                         structurePath = null,
                         problems = emptyList(),
-                        lintPath = null,
+                        compilerProblems = emptyList(),
+                        runConsole = RunConsoleUi(),
+                        terminalTabs = emptyList(),
+                        activeTerminalId = null,
+                        terminalCtrl = false,
+                        terminalAlt = false,
+                        sqlWorkspace = SqlWorkspaceUi(),
                         suggestion = null,
                         completionItems = emptyList(),
                         completionLine = -1,
@@ -796,6 +833,9 @@ class MainViewModel(
             is InputAction.Rename -> {
                 viewModelScope.launch { renameFile(action.path, result.trim()) }
             }
+            is InputAction.RenameTerminal -> {
+                terminalEngine.renameTab(action.id, result.trim())
+            }
         }
         closeOverlay()
     }
@@ -846,6 +886,7 @@ class MainViewModel(
             conflictFingerprint = null
             dismissedRemote.clear()
             clearFileTransientState()
+            resetRuntimeForProjectSwitch()
             val folder = repo.sanitizeName(name)
             _state.update {
                 it.copy(
@@ -867,7 +908,13 @@ class MainViewModel(
                     structure = emptyList(),
                     structurePath = null,
                     problems = emptyList(),
-                    lintPath = null,
+                    compilerProblems = emptyList(),
+                    runConsole = RunConsoleUi(),
+                    terminalTabs = emptyList(),
+                    activeTerminalId = null,
+                    terminalCtrl = false,
+                    terminalAlt = false,
+                    sqlWorkspace = SqlWorkspaceUi(),
                     suggestion = null,
                     completionItems = emptyList(),
                     completionLine = -1,
@@ -1009,7 +1056,9 @@ class MainViewModel(
                 expandedDirs = st.expandedDirs.map { remap(it) }.toSet(),
                 selectedDir = remap(st.selectedDir),
                 structurePath = st.structurePath?.let { remap(it) },
-                lintPath = st.lintPath?.let { remap(it) },
+                compilerProblems = st.compilerProblems.map { d ->
+                    d.path?.let { remap(it) }?.let { d.copy(path = it) } ?: d
+                },
                 selectedPaths = st.selectedPaths.map { remap(it) }.toSet(),
                 clipboard = st.clipboard?.let { cb -> cb.copy(paths = cb.paths.map { remap(it) }) },
                 markdownPreview = st.markdownPreview?.let { p ->
@@ -1037,10 +1086,7 @@ class MainViewModel(
             conflictFingerprint = null
             dismissedRemote.clear()
             clearFileTransientState()
-            terminalJobs.values.forEach { it.cancel() }
-            terminalJobs.clear()
-            terminalEngine.stopAllSessions()
-            runCoordinator.clear()
+            resetRuntimeForProjectSwitch()
             _state.update {
                 it.copy(
                     project = null,
@@ -1052,7 +1098,7 @@ class MainViewModel(
                     structure = emptyList(),
                     structurePath = null,
                     problems = emptyList(),
-                    lintPath = null,
+                    compilerProblems = emptyList(),
                     suggestion = null,
                     completionItems = emptyList(),
                     completionLine = -1,
@@ -1068,12 +1114,12 @@ class MainViewModel(
                     drawerOpen = false,
                     activePanel = null,
                     sidebarTool = null,
-                    terminalSessions = emptyList(),
+                    runConsole = RunConsoleUi(),
+                    terminalTabs = emptyList(),
                     activeTerminalId = null,
-                    terminalOutput = emptyMap(),
-                    terminalRunning = emptyMap(),
-                    runSession = null,
-                    runOutput = emptyList(),
+                    terminalCtrl = false,
+                    terminalAlt = false,
+                    sqlWorkspace = SqlWorkspaceUi(),
                     providerUnreachable = false,
                     pendingPushes = 0,
                     pushFailure = null,
@@ -1126,6 +1172,11 @@ class MainViewModel(
         } finally {
             loadingEditor = false
         }
+        if (_state.value.problems.any { it.path != tab.path }) {
+            _state.update { it.copy(problems = emptyList()) }
+        }
+        c.applyDiagnostics(tab.path, _state.value.diagnosticsFor(tab.path))
+        scheduleLint(tab.path, tab.kind, tab.text)
     }
 
     fun closeTab(path: String) {
@@ -2274,6 +2325,7 @@ class MainViewModel(
             st.copy(tabs = st.tabs.map { if (it.path == tab.path) it.copy(text = newText, cursorLine = nl, cursorCol = nc) else it })
         }
         saveCoordinator.schedule(tab.path, newText.length)
+        clearCompilerDiagnostics(tab.path)
         scheduleLint(tab.path, tab.kind, newText)
         refreshStructure(tab.path)
         onFindQueryChanged(s.find.query)
@@ -2298,6 +2350,7 @@ class MainViewModel(
             st.copy(tabs = st.tabs.map { if (it.path == tab.path) it.copy(text = newText, cursorLine = 0, cursorCol = 0) else it })
         }
         saveCoordinator.schedule(tab.path, newText.length)
+        clearCompilerDiagnostics(tab.path)
         scheduleLint(tab.path, tab.kind, newText)
         refreshStructure(tab.path)
         onFindQueryChanged(s.find.query)
@@ -2551,6 +2604,7 @@ class MainViewModel(
             val line = tab.cursorLine.coerceIn(0, (lines.size - 1).coerceAtLeast(0))
             val col = tab.cursorCol.coerceIn(0, lines.getOrElse(line) { "" }.length)
             c.replaceWholeTextSilently(newText, line, col)
+            clearCompilerDiagnostics(path)
             scheduleLint(path, tab.kind, newText)
             refreshStructure(path)
         }
@@ -2559,7 +2613,9 @@ class MainViewModel(
     // --- Problems / Structure ---
 
     fun openProblem(diagnostic: LintDiagnostic) {
-        val p = _state.value.lintPath ?: return
+        val p = diagnostic.path
+            ?: _state.value.activePath
+            ?: return
         openFileAt(p, diagnostic.line - 1, diagnostic.col - 1)
     }
 
@@ -2652,40 +2708,54 @@ class MainViewModel(
         c.insertAtCursor(css, css.length)
     }
 
-    // --- Run / Terminal ---
+    // --- Run / Output console ---
 
     val availableEngines: List<RunEngine>
-        get() = runCoordinator.availableEngines
+        get() = runCoordinator.engines
 
-    fun canRunFile(path: String): Boolean {
-        val ext = path.substringAfterLast('.', "").lowercase()
-        if (ext.isEmpty()) return false
-        val engine = runCoordinator.engineRouter.engineFor(path) ?: return false
-        return engine.isAvailable && ext in engine.extensions
+    private fun currentProjectInfo(): ProjectInfo? {
+        val p = _state.value.project ?: return null
+        return ProjectInfo(
+            id = p.projectId,
+            name = p.name,
+            root = File(p.mirrorDir),
+            files = _state.value.files.map { it.path },
+        )
     }
 
-    fun setActiveTerminal(id: String) {
-        _state.update { it.copy(activeTerminalId = id) }
+    private fun selectEngine(pathOrExt: String): SelectionResult {
+        val s = _state.value
+        val ext = LanguageMapping.normalizeExt(pathOrExt)
+        if (ext.isEmpty()) {
+            return SelectionResult.Unmapped("", "This file has no extension, so it can't be run.")
+        }
+        return runCoordinator.select(
+            extension = ext,
+            project = currentProjectInfo(),
+            overrides = s.settings.runMappingOverrides,
+            linuxAvailable = false,
+            onlineEnabled = s.settings.onlineEnabled,
+            onlineConsented = s.settings.onlineConsentVersion >= ONLINE_CONSENT_VERSION,
+        )
     }
 
-    fun sendTerminalInput(id: String, text: String) {
-        val session = _state.value.terminalSessions.firstOrNull { it.id == id }
-            ?: terminalEngine.getSession(id)
-            ?: return
-        session.send(text)
+    /** Engine that would run [pathOrExt] right now, or null when unmapped/unavailable. */
+    fun selectedEngineFor(pathOrExt: String): EngineId? =
+        (selectEngine(pathOrExt) as? SelectionResult.Selected)?.engineId
+
+    fun canRunFile(path: String): Boolean =
+        selectedEngineFor(path)?.let { runCoordinator.engine(it) != null } == true
+
+    fun setRunMappingOverride(ext: String, engineKey: String?) {
+        val projectId = _state.value.project?.projectId
+        viewModelScope.launch { settingsRepo.setRunMappingOverride(projectId, ext, engineKey) }
     }
 
-    fun removeTerminalSession(id: String) {
-        terminalJobs.remove(id)?.cancel()
-        terminalEngine.removeSession(id)
-        _state.update { st ->
-            val remaining = st.terminalSessions.filter { it.id != id }
-            st.copy(
-                terminalSessions = remaining,
-                activeTerminalId = if (st.activeTerminalId == id) remaining.lastOrNull()?.id else st.activeTerminalId,
-                terminalOutput = st.terminalOutput - id,
-                terminalRunning = st.terminalRunning - id,
-            )
+    /** Enables the opt-in online fallback setting and records/revokes consent together. */
+    fun setOnlineFallback(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.setOnlineEnabled(enabled)
+            settingsRepo.setOnlineConsent(if (enabled) ONLINE_CONSENT_VERSION else 0)
         }
     }
 
@@ -2700,61 +2770,645 @@ class MainViewModel(
             showMessage("This file is read-only.")
             return
         }
-        val ext = tab.path.substringAfterLast('.', "").lowercase()
-        if (!canRunFile(tab.path)) {
-            showMessage(if (ext.isEmpty()) "This file type can't be run." else "No run engine available for .$ext files.")
+        when (val selection = selectEngine(tab.path)) {
+            is SelectionResult.Selected -> {
+                if (_state.value.runConsole.running) {
+                    showMessage("A run is already in progress. Stop it first.")
+                    openBottomPanel(Panel.OUTPUT)
+                    return
+                }
+                startRun(tab, selection.engineId)
+            }
+            is SelectionResult.Unsupported -> {
+                _state.update {
+                    it.copy(
+                        runConsole = RunConsoleUi(
+                            sourcePath = tab.path,
+                            guidance = selection.message,
+                            guidanceCanEnableOnline = selection.canEnableOnline,
+                            wrap = it.runConsole.wrap,
+                        ),
+                    )
+                }
+                openBottomPanel(Panel.OUTPUT)
+                showMessage(selection.message)
+            }
+            is SelectionResult.Unmapped -> {
+                _state.update {
+                    it.copy(
+                        runConsole = RunConsoleUi(
+                            sourcePath = tab.path,
+                            guidance = selection.message,
+                            wrap = it.runConsole.wrap,
+                        ),
+                    )
+                }
+                openBottomPanel(Panel.OUTPUT)
+                showMessage(selection.message)
+            }
+        }
+    }
+
+    private fun startRun(tab: EditorTab, engineId: EngineId) {
+        val project = currentProjectInfo()
+        if (project == null) {
+            showMessage("Open a project folder first.")
             return
         }
-        viewModelScope.launch {
-            savePathNow(tab.path)
-            val code = controller?.editor?.text?.toString() ?: tab.text
-            val session = runCoordinator.run(tab.path, code)
-            if (session == null) showMessage("No run engine available for this file.")
+        val engine = runCoordinator.engine(engineId)
+        if (engine == null) {
+            showMessage("The ${engineId.displayName} engine isn't available in this build.")
+            return
+        }
+        val code = controller?.editor?.text?.toString()
+            ?.takeIf { _state.value.activePath == tab.path }
+            ?: tab.text
+        val file = SourceFile(path = tab.path, content = code, languageKind = tab.kind)
+        val isJava = engineId == EngineId.JAVA
+        if (isJava) {
+            // Fresh compiler run replaces diagnostics from the previous one.
+            _state.update { it.copy(compilerProblems = emptyList()) }
+            refreshEditorDiagnostics()
+        }
+        activeRunRaw.setLength(0)
+        activeRunEngine = engineId
+        _state.update {
+            it.copy(
+                runConsole = RunConsoleUi(
+                    running = true,
+                    engineId = engineId,
+                    engineName = engine.displayName,
+                    sourcePath = tab.path,
+                    wrap = it.runConsole.wrap,
+                    stdinEnabled = true,
+                ),
+            )
+        }
+        openBottomPanel(Panel.OUTPUT)
+        activeRunJob?.cancel()
+        activeRunJob = viewModelScope.launch {
+            try {
+                savePathNow(tab.path)
+                val session = runCoordinator.start(
+                    engine = engine,
+                    project = project,
+                    file = file,
+                    stdinEnabled = true,
+                )
+                activeRun = session
+                session.events.collect { event -> onRunEvent(event) }
+                val st = session.state.value
+                if (_state.value.runConsole.running) {
+                    finishRunUi(
+                        exitCode = st.exitCode,
+                        signal = st.signal,
+                        stopped = st.status == RunStatus.STOPPED,
+                        error = st.error,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                appendRunText("\n${e.message ?: e.javaClass.simpleName}\n")
+                finishRunUi(error = e.message ?: "Run failed")
+            } finally {
+                val ended = activeRun
+                activeRun = null
+                activeRunEngine = null
+                runCatching { ended?.close() }
+            }
+        }
+    }
+
+    private fun onRunEvent(event: RunEvent) {
+        when (event) {
+            is RunEvent.Stdout -> appendRunText(String(event.bytes, Charsets.UTF_8))
+            is RunEvent.Stderr -> appendRunText(String(event.bytes, Charsets.UTF_8))
+            is RunEvent.Diagnostics -> {
+                val mapped = event.diagnostics.map { it.toLintDiagnostic() }
+                if (mapped.isNotEmpty()) {
+                    _state.update { st ->
+                        val keys = mapped.map { Triple(it.path, it.line, it.col) }.toSet()
+                        val kept = st.compilerProblems.filterNot { Triple(it.path, it.line, it.col) in keys }
+                        st.copy(compilerProblems = mapped + kept)
+                    }
+                    refreshEditorDiagnostics()
+                }
+            }
+            is RunEvent.Exit -> finishRunUi(
+                exitCode = event.code,
+                signal = event.signal,
+                stopped = event.stopped,
+            )
+            is RunEvent.Failure -> {
+                appendRunText("\n${event.message}\n")
+                finishRunUi(error = event.message)
+            }
+            is RunEvent.SqlResult, is RunEvent.SqlSchema -> Unit
+        }
+    }
+
+    private fun appendRunText(text: String) {
+        if (text.isEmpty()) return
+        activeRunRaw.append(text)
+        if (activeRunRaw.length > MAX_CONSOLE_RAW_CHARS) {
+            activeRunRaw.delete(0, activeRunRaw.length - MAX_CONSOLE_RAW_CHARS)
+        }
+        val parsed = AnsiParser.parse(activeRunRaw.toString(), MAX_CONSOLE_LINES)
+        _state.update { it.copy(runConsole = it.runConsole.copy(lines = parsed)) }
+    }
+
+    private fun finishRunUi(
+        exitCode: Int? = null,
+        signal: Int? = null,
+        stopped: Boolean = false,
+        error: String? = null,
+    ) {
+        _state.update { st ->
+            val c = st.runConsole
+            st.copy(
+                runConsole = c.copy(
+                    running = false,
+                    exitCode = exitCode ?: c.exitCode,
+                    signal = signal ?: c.signal,
+                    stopped = stopped || c.stopped,
+                    error = error ?: c.error,
+                ),
+            )
         }
     }
 
     fun stopRun() {
-        viewModelScope.launch { runCoordinator.stop() }
+        val session = activeRun
+        if (session != null) {
+            viewModelScope.launch { runCatching { session.stop() } }
+        } else {
+            activeRunJob?.cancel()
+            activeRunJob = null
+            finishRunUi(stopped = true)
+        }
     }
 
     fun clearRun() {
-        runCoordinator.clear()
-        _state.update { it.copy(runSession = null, runOutput = emptyList()) }
+        activeRunRaw.setLength(0)
+        _state.update { st ->
+            val c = st.runConsole
+            if (c.running) {
+                st.copy(runConsole = c.copy(lines = emptyList()))
+            } else {
+                st.copy(runConsole = RunConsoleUi(wrap = c.wrap))
+            }
+        }
+    }
+
+    fun setRunWrap(enabled: Boolean) {
+        _state.update { it.copy(runConsole = it.runConsole.copy(wrap = enabled)) }
     }
 
     fun stdinRun(text: String) {
-        viewModelScope.launch { runCoordinator.stdin(text) }
+        val session = activeRun ?: return
+        if (!_state.value.runConsole.running) return
+        viewModelScope.launch {
+            runCatching { session.writeStdin(text.toByteArray(Charsets.UTF_8)) }
+        }
     }
 
-    fun createTerminalSession(name: String, dir: String) {
-        val session = terminalEngine.createSession(viewModelScope, name, dir)
-        if (session == null) {
-            showMessage("Could not start terminal session.")
-            return
+    fun dismissRunGuidance() {
+        _state.update {
+            it.copy(runConsole = it.runConsole.copy(guidance = null, guidanceCanEnableOnline = false))
         }
+    }
+
+    // --- Terminal ---
+
+    fun ensureTerminalTab() {
+        terminalEngine.ensureTab(_state.value.project?.mirrorDir)
+    }
+
+    fun newTerminalTab() {
+        terminalEngine.newTab(_state.value.project?.mirrorDir, select = true)
+    }
+
+    fun selectTerminalTab(id: String) {
+        terminalEngine.selectTab(id)
+    }
+
+    fun closeTerminalTab(id: String) {
+        terminalEngine.closeTab(id)
+    }
+
+    fun clearTerminalTab(id: String) {
+        terminalEngine.clearTab(id)
+    }
+
+    fun stopTerminalTab(id: String) {
+        terminalEngine.stopTab(id)
+    }
+
+    fun stopAllTerminals() {
+        terminalEngine.stopAll()
+    }
+
+    fun openRenameTerminal(id: String) {
+        val info = terminalEngine.tabInfo(id) ?: return
         _state.update {
             it.copy(
-                terminalSessions = it.terminalSessions.filter { s -> s.id != session.id } + session,
-                activeTerminalId = session.id,
-                terminalRunning = it.terminalRunning + (session.id to session.isRunning),
+                overlay = Overlay.Input(
+                    action = InputAction.RenameTerminal(id),
+                    title = "Rename terminal",
+                    initial = info.title,
+                    hint = "Terminal tab title",
+                ),
             )
         }
-        terminalJobs.remove(session.id)?.cancel()
-        terminalJobs[session.id] = viewModelScope.launch {
-            launch {
-                session.running.collect { running ->
-                    _state.update { st ->
-                        st.copy(terminalRunning = st.terminalRunning + (session.id to running))
-                    }
-                }
+    }
+
+    fun sendTerminalText(id: String, text: String) {
+        if (text.isEmpty()) return
+        val ctrl = _state.value.terminalCtrl
+        val alt = _state.value.terminalAlt
+        if ((ctrl || alt) && text.length >= 1) {
+            terminalEngine.sendText(id, text.substring(0, 1), ctrl = ctrl, alt = alt)
+            if (text.length > 1) terminalEngine.sendText(id, text.substring(1))
+            if (ctrl || alt) {
+                terminalEngine.setModifiers(false, false)
+                _state.update { it.copy(terminalCtrl = false, terminalAlt = false) }
             }
-            session.output.collect { line ->
-                _state.update { st ->
-                    val existing = st.terminalOutput[session.id].orEmpty()
-                    st.copy(terminalOutput = st.terminalOutput + (session.id to (existing + line.text).takeLast(500)))
-                }
+        } else {
+            terminalEngine.sendText(id, text)
+        }
+    }
+
+    fun sendTerminalKey(id: String, key: TerminalKey) {
+        val ctrl = _state.value.terminalCtrl
+        val alt = _state.value.terminalAlt
+        terminalEngine.sendKey(id, key, ctrl, alt)
+        if (ctrl || alt) {
+            terminalEngine.setModifiers(false, false)
+            _state.update { it.copy(terminalCtrl = false, terminalAlt = false) }
+        }
+    }
+
+    fun toggleTerminalCtrl() {
+        val next = !_state.value.terminalCtrl
+        terminalEngine.setModifiers(next, _state.value.terminalAlt)
+        _state.update { it.copy(terminalCtrl = next) }
+    }
+
+    fun toggleTerminalAlt() {
+        val next = !_state.value.terminalAlt
+        terminalEngine.setModifiers(_state.value.terminalCtrl, next)
+        _state.update { it.copy(terminalAlt = next) }
+    }
+
+    // --- SQL workspace ---
+
+    private fun nextSqlTabId(): String {
+        sqlTabCounter += 1
+        return "sql-$sqlTabCounter"
+    }
+
+    private fun newSqlTab(title: String, text: String = "", sourcePath: String? = null): SqlTabUi =
+        SqlTabUi(
+            id = nextSqlTabId(),
+            title = title,
+            text = text,
+            sourcePath = sourcePath,
+        )
+
+    fun openSqlWorkspace() {
+        if (_state.value.sqlWorkspace.tabs.isEmpty()) {
+            val s = _state.value
+            val active = s.activeTab
+            val ext = active?.let { LanguageMapping.normalizeExt(it.path) }.orEmpty()
+            val tab = if (active != null && ext in SQLITE_FILE_EXTS) {
+                newSqlTab(active.path.substringAfterLast('/'), active.text, active.path)
+            } else if (active != null && ext == "sql") {
+                newSqlTab(active.path.substringAfterLast('/'), active.text, active.path)
+            } else {
+                newSqlTab("query 1")
+            }
+            val db = if (tab.sourcePath != null && LanguageMapping.normalizeExt(tab.sourcePath) in SQLITE_FILE_EXTS) {
+                tab.sourcePath
+            } else {
+                ""
+            }
+            _state.update {
+                it.copy(
+                    overlay = Overlay.SqlWorkspace,
+                    sqlWorkspace = it.sqlWorkspace.copy(
+                        tabs = listOf(tab),
+                        activeTabId = tab.id,
+                        dbPath = db,
+                    ),
+                )
+            }
+        } else {
+            _state.update { it.copy(overlay = Overlay.SqlWorkspace) }
+        }
+    }
+
+    fun closeSqlWorkspace() {
+        if (_state.value.sqlWorkspace.running) sqlStop()
+        _state.update { if (it.overlay == Overlay.SqlWorkspace) it.copy(overlay = null) else it }
+    }
+
+    fun sqlNewTab() {
+        val n = _state.value.sqlWorkspace.tabs.size + 1
+        val tab = newSqlTab("query $n")
+        _state.update { st ->
+            st.copy(
+                sqlWorkspace = st.sqlWorkspace.copy(
+                    tabs = st.sqlWorkspace.tabs + tab,
+                    activeTabId = tab.id,
+                    results = emptyList(),
+                    selectedResultIndex = -1,
+                    error = null,
+                ),
+            )
+        }
+    }
+
+    fun sqlSelectTab(id: String) {
+        _state.update { st ->
+            if (st.sqlWorkspace.tabs.none { it.id == id }) st
+            else st.copy(
+                sqlWorkspace = st.sqlWorkspace.copy(
+                    activeTabId = id,
+                    results = emptyList(),
+                    selectedResultIndex = -1,
+                    error = null,
+                ),
+            )
+        }
+    }
+
+    fun sqlCloseTab(id: String) {
+        if (_state.value.sqlWorkspace.running) return
+        _state.update { st ->
+            val ws = st.sqlWorkspace
+            val remaining = ws.tabs.filterNot { it.id == id }
+            val activeId = if (ws.activeTabId == id) remaining.lastOrNull()?.id else ws.activeTabId
+            st.copy(
+                sqlWorkspace = ws.copy(
+                    tabs = remaining,
+                    activeTabId = activeId,
+                    results = emptyList(),
+                    selectedResultIndex = -1,
+                    error = null,
+                ),
+            )
+        }
+    }
+
+    fun sqlUpdateTabText(text: String) {
+        val activeId = _state.value.sqlWorkspace.activeTabId ?: return
+        _state.update { st ->
+            st.copy(
+                sqlWorkspace = st.sqlWorkspace.copy(
+                    tabs = st.sqlWorkspace.tabs.map { if (it.id == activeId) it.copy(text = text) else it },
+                ),
+            )
+        }
+    }
+
+    fun sqlSetMode(mode: SqlMode) {
+        _state.update { it.copy(sqlWorkspace = it.sqlWorkspace.copy(mode = mode)) }
+    }
+
+    fun sqlToggleHeaders() {
+        _state.update { it.copy(sqlWorkspace = it.sqlWorkspace.copy(headers = !it.sqlWorkspace.headers)) }
+    }
+
+    fun sqlSetDbPath(path: String) {
+        _state.update { it.copy(sqlWorkspace = it.sqlWorkspace.copy(dbPath = path.trim())) }
+    }
+
+    fun sqlSelectResult(index: Int) {
+        _state.update { st ->
+            if (index !in st.sqlWorkspace.results.indices) st
+            else st.copy(sqlWorkspace = st.sqlWorkspace.copy(selectedResultIndex = index))
+        }
+    }
+
+    fun sqlClearConsole() {
+        sqlConsoleRaw.setLength(0)
+        _state.update {
+            it.copy(sqlWorkspace = it.sqlWorkspace.copy(consoleLines = emptyList(), error = null))
+        }
+    }
+
+    fun sqlLoadHistory(sql: String) {
+        val ws = _state.value.sqlWorkspace
+        val activeId = ws.activeTabId
+        if (activeId == null || ws.tabs.none { it.id == activeId }) {
+            val tab = newSqlTab("query ${ws.tabs.size + 1}", sql)
+            _state.update {
+                it.copy(
+                    sqlWorkspace = it.sqlWorkspace.copy(tabs = it.sqlWorkspace.tabs + tab, activeTabId = tab.id),
+                )
+            }
+        } else {
+            _state.update { st ->
+                st.copy(
+                    sqlWorkspace = st.sqlWorkspace.copy(
+                        tabs = st.sqlWorkspace.tabs.map { if (it.id == activeId) it.copy(text = sql) else it },
+                    ),
+                )
             }
         }
+    }
+
+    fun clearSqlHistory() {
+        viewModelScope.launch { settingsRepo.clearSqlHistory() }
+    }
+
+    /** Absolute path of the database the SQL workspace will open for [SqlWorkspaceUi]. */
+    fun resolvedSqlDbPath(): String {
+        val s = _state.value
+        val ws = s.sqlWorkspace
+        val project = s.project ?: return ws.dbPath
+        if (ws.dbPath.isNotBlank()) {
+            val f = File(ws.dbPath)
+            return if (f.isAbsolute) f.path else File(project.mirrorDir, ws.dbPath).path
+        }
+        val tab = ws.activeTab ?: return ""
+        val src = tab.sourcePath ?: DEFAULT_SQL_SOURCE
+        val ext = LanguageMapping.normalizeExt(src)
+        return if (ext in SQLITE_FILE_EXTS) {
+            File(project.mirrorDir, src).path
+        } else {
+            val base = src.substringAfterLast('/').substringBeforeLast('.').ifBlank { "run" }
+            File(File(runCoordinator.buildDir(project.projectId), "sql"), "$base.db").path
+        }
+    }
+
+    fun sqlRun() {
+        val s = _state.value
+        val ws = s.sqlWorkspace
+        val project = currentProjectInfo()
+        if (project == null) {
+            showMessage("Open a project folder first.")
+            return
+        }
+        val tab = ws.activeTab
+        if (tab == null) {
+            showMessage("Create a SQL tab first.")
+            return
+        }
+        if (ws.running) return
+        val engine = runCoordinator.engine(EngineId.SQL)
+        if (engine == null) {
+            showMessage("The SQL engine isn't available in this build.")
+            return
+        }
+        if (tab.text.isBlank()) {
+            _state.update { it.copy(sqlWorkspace = it.sqlWorkspace.copy(error = "Nothing to run.")) }
+            return
+        }
+        val script = tab.text.trim()
+        if (script.isNotEmpty()) {
+            viewModelScope.launch { settingsRepo.addSqlHistory(script) }
+        }
+        sqlConsoleRaw.setLength(0)
+        _state.update {
+            it.copy(
+                sqlWorkspace = it.sqlWorkspace.copy(
+                    running = true,
+                    results = emptyList(),
+                    selectedResultIndex = -1,
+                    schema = emptyList(),
+                    consoleLines = emptyList(),
+                    error = null,
+                ),
+            )
+        }
+        val options = buildMap {
+            put("headers", ws.headers.toString())
+            put("mode", ws.mode.key)
+            val db = ws.dbPath.trim()
+            if (db.isNotEmpty()) put("databasePath", db)
+        }
+        val sourcePath = tab.sourcePath ?: DEFAULT_SQL_SOURCE
+        sqlRunJob?.cancel()
+        sqlRunJob = viewModelScope.launch {
+            try {
+                val file = SourceFile(path = sourcePath, content = tab.text, languageKind = "sql")
+                val session = runCoordinator.start(
+                    engine = engine,
+                    project = project,
+                    file = file,
+                    options = options,
+                    stdinEnabled = false,
+                    runId = "sqlws-${UUID.randomUUID()}",
+                )
+                sqlRunSession = session
+                session.events.collect { event -> onSqlEvent(event) }
+                val st = session.state.value
+                if (_state.value.sqlWorkspace.running) {
+                    finishSqlRun(st.error)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                appendSqlConsole(e.message ?: e.javaClass.simpleName)
+                finishSqlRun(e.message ?: "SQL run failed")
+            } finally {
+                val ended = sqlRunSession
+                sqlRunSession = null
+                runCatching { ended?.close() }
+            }
+        }
+    }
+
+    private fun onSqlEvent(event: RunEvent) {
+        when (event) {
+            is RunEvent.Stdout -> appendSqlConsole(String(event.bytes, Charsets.UTF_8))
+            is RunEvent.Stderr -> appendSqlConsole(String(event.bytes, Charsets.UTF_8))
+            is RunEvent.SqlResult -> {
+                _state.update { st ->
+                    val ws = st.sqlWorkspace
+                    val results = ws.results + event.result
+                    val select = if (event.result.error == null) results.lastIndex else ws.selectedResultIndex
+                    st.copy(
+                        sqlWorkspace = ws.copy(
+                            results = results,
+                            selectedResultIndex = select,
+                            error = event.result.error ?: ws.error,
+                        ),
+                    )
+                }
+            }
+            is RunEvent.SqlSchema -> {
+                _state.update { it.copy(sqlWorkspace = it.sqlWorkspace.copy(schema = event.tables)) }
+            }
+            is RunEvent.Exit -> {
+                val ws = _state.value.sqlWorkspace
+                val error = ws.error ?: if (!event.stopped && event.code != null && event.code != 0) {
+                    "Exited with code ${event.code}"
+                } else {
+                    null
+                }
+                finishSqlRun(error)
+            }
+            is RunEvent.Failure -> {
+                appendSqlConsole(event.message)
+                finishSqlRun(event.message)
+            }
+            is RunEvent.Diagnostics -> Unit
+        }
+    }
+
+    private fun appendSqlConsole(text: String) {
+        if (text.isEmpty()) return
+        sqlConsoleRaw.append(text)
+        if (sqlConsoleRaw.length > MAX_CONSOLE_RAW_CHARS) {
+            sqlConsoleRaw.delete(0, sqlConsoleRaw.length - MAX_CONSOLE_RAW_CHARS)
+        }
+        val lines = AnsiParser.parse(sqlConsoleRaw.toString(), MAX_CONSOLE_LINES)
+        _state.update { it.copy(sqlWorkspace = it.sqlWorkspace.copy(consoleLines = lines)) }
+    }
+
+    private fun finishSqlRun(error: String? = null) {
+        _state.update { st ->
+            val ws = st.sqlWorkspace
+            st.copy(sqlWorkspace = ws.copy(running = false, error = error ?: ws.error))
+        }
+    }
+
+    fun sqlStop() {
+        val session = sqlRunSession
+        if (session != null) {
+            viewModelScope.launch { runCatching { session.stop() } }
+        } else {
+            sqlRunJob?.cancel()
+            sqlRunJob = null
+            finishSqlRun()
+        }
+    }
+
+    private fun resetRuntimeForProjectSwitch() {
+        activeRunJob?.cancel()
+        activeRunJob = null
+        val run = activeRun
+        activeRun = null
+        activeRunEngine = null
+        if (run != null) {
+            CoroutineScope(Dispatchers.IO).launch { runCatching { run.close() } }
+        }
+        activeRunRaw.setLength(0)
+
+        sqlRunJob?.cancel()
+        sqlRunJob = null
+        val sqlRun = sqlRunSession
+        sqlRunSession = null
+        if (sqlRun != null) {
+            CoroutineScope(Dispatchers.IO).launch { runCatching { sqlRun.close() } }
+        }
+        sqlConsoleRaw.setLength(0)
+        sqlTabCounter = 0
+
+        terminalEngine.dispose()
     }
 
     // --- Sync / Provider ---
@@ -2949,6 +3603,7 @@ class MainViewModel(
         val c = controller ?: return
         val tab = s.activeTab ?: return
         c.refreshPresentation(tab.kind, paletteFor(s.settings), s.settings)
+        refreshEditorDiagnostics()
     }
 
     private fun applyRemoteText(path: String, text: String?) {
@@ -2964,6 +3619,7 @@ class MainViewModel(
         val tab = _state.value.tabs.firstOrNull { it.path == path } ?: return
         if (_state.value.activePath == path) {
             loadTabIntoEditor(tab)
+            clearCompilerDiagnostics(path)
             scheduleLint(path, tab.kind, text)
             refreshStructure(path)
         }
@@ -3133,9 +3789,26 @@ class MainViewModel(
         lintJob?.cancel()
         lintJob = viewModelScope.launch {
             delay(500)
-            val diagnostics = Lint.lint(kind, text)
-            _state.update { it.copy(problems = diagnostics, lintPath = path) }
+            if (_state.value.activePath != null && _state.value.activePath != path) return@launch
+            if (_state.value.tabs.none { it.path == path }) return@launch
+            val diagnostics = Lint.lint(kind, text).map { it.copy(path = path) }
+            _state.update { it.copy(problems = diagnostics) }
+            refreshEditorDiagnostics()
         }
+    }
+
+    private fun clearCompilerDiagnostics(path: String) {
+        if (_state.value.compilerProblems.none { it.path == path }) return
+        _state.update { st ->
+            st.copy(compilerProblems = st.compilerProblems.filterNot { it.path == path })
+        }
+        refreshEditorDiagnostics()
+    }
+
+    private fun refreshEditorDiagnostics() {
+        val c = controller ?: return
+        val path = c.currentPath ?: _state.value.activePath ?: return
+        c.applyDiagnostics(path, _state.value.diagnosticsFor(path))
     }
 
     private fun refreshStructure(path: String) {
@@ -3192,12 +3865,23 @@ class MainViewModel(
         structureJob?.cancel()
         markdownJob?.cancel()
         markdownJob = null
-        terminalJobs.values.forEach { it.cancel() }
-        terminalJobs.clear()
+        activeRunJob?.cancel()
+        activeRunJob = null
+        val run = activeRun
+        activeRun = null
+        if (run != null) {
+            CoroutineScope(Dispatchers.IO).launch { runCatching { run.stop() } }
+        }
+        sqlRunJob?.cancel()
+        sqlRunJob = null
+        val sqlRun = sqlRunSession
+        sqlRunSession = null
+        if (sqlRun != null) {
+            CoroutineScope(Dispatchers.IO).launch { runCatching { sqlRun.stop() } }
+        }
         saveCoordinator.cancelAll()
         syncer.detach()
-        runCoordinator.dispose()
-        terminalEngine.stopAllSessions()
+        terminalEngine.dispose()
         controller?.dispose()
         controller = null
         super.onCleared()
@@ -3205,6 +3889,12 @@ class MainViewModel(
 
     companion object {
         const val POLL_INTERVAL_MS = 3000L
+        /** Consent version required before any online fallback is allowed. */
+        const val ONLINE_CONSENT_VERSION = 1
+        const val MAX_CONSOLE_RAW_CHARS = 400_000
+        const val MAX_CONSOLE_LINES = 5000
+        private val SQLITE_FILE_EXTS = setOf("db", "sqlite")
+        private const val DEFAULT_SQL_SOURCE = "query.sql"
         const val MAX_FIND_IN_FILES_RESULTS = 300
         const val MAX_FIND_IN_FILES_FILE_BYTES = 600L * 1024L
         const val MAX_IMPORT_FILES = 500
