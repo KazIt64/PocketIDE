@@ -953,7 +953,7 @@ class MainViewModel(
                 showMessage("That folder has changes not yet synced. Retry sync first.")
                 return
             }
-            if (!repo.createRemoteDir(project.uri, parentDir)) {
+            if (!syncer.createRemoteDir(parentDir)) {
                 _state.update { it.copy(providerUnreachable = true) }
                 showMessage("Couldn't create the folder in the project folder.")
                 return
@@ -964,7 +964,7 @@ class MainViewModel(
             showMessage("Couldn't create the file locally.")
             return
         }
-        if (!repo.pushText(project.projectId, project.uri, path, "")) {
+        if (!syncer.pushText(path, "")) {
             repo.deleteLocal(project.projectId, path)
             _state.update { it.copy(providerUnreachable = true) }
             showMessage("Couldn't create \"${path.substringAfterLast('/')}\" in the project folder.")
@@ -993,7 +993,7 @@ class MainViewModel(
                 return
             }
         }
-        if (!repo.createRemoteDir(project.uri, path)) {
+        if (!syncer.createRemoteDir(path)) {
             _state.update { it.copy(providerUnreachable = true) }
             showMessage("Couldn't create the folder in the project folder.")
             return
@@ -1025,7 +1025,7 @@ class MainViewModel(
             return
         }
         val isDir = _state.value.files.firstOrNull { it.path == oldPath }?.size == -1L
-        if (!repo.renameRemote(project.projectId, project.uri, oldPath, newName)) {
+        if (!syncer.renameRemote(oldPath, newName)) {
             _state.update { it.copy(providerUnreachable = true) }
             showMessage("Couldn't rename in the project folder.")
             return
@@ -1402,7 +1402,7 @@ class MainViewModel(
                 }
                 _state.value.tabs.filter { it.path == path || (isDir && it.path.startsWith("$path/")) }
                     .forEach { saveCoordinator.cancel(it.path) }
-                if (!repo.deleteRemote(project.projectId, project.uri, path)) {
+                if (!syncer.deleteRemote(path)) {
                     _state.update { it.copy(providerUnreachable = true) }
                     showMessage("Couldn't delete from the project folder.")
                     break
@@ -1547,7 +1547,7 @@ class MainViewModel(
                         continue
                     }
                     _state.value.tabs.filter { matches(it.path) }.forEach { saveCoordinator.cancel(it.path) }
-                    if (!repo.deleteRemote(project.projectId, project.uri, source)) {
+                    if (!syncer.deleteRemote(source)) {
                         _state.update { it.copy(providerUnreachable = true) }
                         showMessage("Copied, but couldn't remove the original ${FileOpsPlanner.nameOf(source)}.")
                         continue
@@ -3496,7 +3496,7 @@ class MainViewModel(
                     showMessage("Saved local changes as $copyPath")
                 }
                 ConflictResolution.DELETE_ANYWAY -> {
-                    if (!repo.deleteRemote(project.projectId, project.uri, path)) {
+                    if (!syncer.deleteRemote(path)) {
                         _state.update { it.copy(providerUnreachable = true) }
                         showMessage("Can't reach the project folder.")
                     } else {
@@ -3718,8 +3718,26 @@ class MainViewModel(
         }
     }
 
+    private fun currentLocalState(path: String): LocalState {
+        val tab = _state.value.tabs.firstOrNull { it.path == path }
+        return when {
+            tab != null && !tab.readOnly && tab.dirty -> LocalState.DIRTY
+            path in syncer.pendingPaths() -> LocalState.PENDING_PUSH
+            else -> LocalState.CLEAN
+        }
+    }
+
     private suspend fun handleDelta(project: OpenedProject, delta: WorkspaceSyncer.RemoteDelta) {
-        val decision = delta.decision
+        // Local state can change while the provider listing is in flight; never
+        // act on the stale state captured when polling started.
+        val effective = when (delta.local) {
+            LocalState.CLEAN, LocalState.DIRTY, LocalState.PENDING_PUSH -> {
+                val local = currentLocalState(delta.path)
+                delta.copy(local = local, decision = ConflictResolver.decide(local, delta.remote))
+            }
+            else -> delta
+        }
+        val decision = effective.decision
         if (decision is ConflictDecision.Nothing) return
         when (decision) {
             ConflictDecision.Nothing -> Unit
@@ -3727,61 +3745,84 @@ class MainViewModel(
                 _state.update { it.copy(providerUnreachable = true) }
             }
             ConflictDecision.PullRemote -> {
-                val read = syncer.pullRemote(delta.path)
+                val read = syncer.pullRemote(effective.path)
                 if (read == null) {
                     _state.update { it.copy(providerUnreachable = true) }
                     return
                 }
+                val after = currentLocalState(effective.path)
+                val afterDecision = ConflictResolver.decide(after, effective.remote)
+                if (after != LocalState.CLEAN && afterDecision is ConflictDecision.Conflict) {
+                    // The user started typing while the remote read was in flight:
+                    // do not overwrite the buffer, ask instead.
+                    showConflict(effective.path, effective.remote, after, afterDecision, read.size, read.mtime)
+                    loadProjectFiles(project)
+                    return
+                }
                 val remoteText = ProjectRepository.decodeTextOrNull(read.bytes)
-                applyRemoteText(delta.path, remoteText)
+                applyRemoteText(effective.path, remoteText)
                 loadProjectFiles(project)
             }
             ConflictDecision.DeleteLocal -> {
-                repo.deleteLocal(project.projectId, delta.path)
-                syncer.forgetSnapshotPaths(listOf(delta.path))
-                removePathFromState(delta.path, includeChildren = false)
+                repo.deleteLocal(project.projectId, effective.path)
+                syncer.forgetSnapshotPaths(listOf(effective.path))
+                removePathFromState(effective.path, includeChildren = false)
                 loadProjectFiles(project)
             }
             is ConflictDecision.Conflict -> {
-                val fp = RemoteFingerprint(
-                    state = delta.remote,
-                    size = delta.meta?.size ?: -1L,
-                    mtime = delta.meta?.mtime ?: -1L,
+                showConflict(
+                    path = effective.path,
+                    remote = effective.remote,
+                    local = effective.local,
+                    decision = decision,
+                    metaSize = effective.meta?.size ?: -1L,
+                    metaMtime = effective.meta?.mtime ?: -1L,
                 )
-                if (dismissedRemote[delta.path] == fp) return
-                if (_state.value.conflict != null) return
-                if (conflictFingerprint == fp && _state.value.conflict?.path == delta.path) return
-                val remoteDeleted = delta.remote == RemoteState.DELETED
-                val kind = when (delta.local) {
-                    LocalState.MOVED -> ConflictKind.MOVE
-                    else -> if (remoteDeleted) ConflictKind.DELETE else ConflictKind.EDIT
-                }
-                val title = when (kind) {
-                    ConflictKind.DELETE -> "Remote file deleted"
-                    ConflictKind.MOVE -> "Move conflict"
-                    ConflictKind.EDIT -> "File changed externally"
-                }
-                val message = when {
-                    remoteDeleted -> "This file was deleted from the project folder but has local changes here."
-                    delta.local == LocalState.DIRTY -> "This file has unsaved edits and also changed in the project folder."
-                    delta.local == LocalState.PENDING_DELETE -> "This file was deleted here but changed in the project folder."
-                    else -> "This file changed both locally and in the project folder."
-                }
-                conflictFingerprint = fp
-                _state.update {
-                    it.copy(
-                        conflict = ConflictUi(
-                            kind = kind,
-                            path = delta.path,
-                            decision = decision,
-                            remoteDeleted = remoteDeleted,
-                            newPath = ConflictResolver.conflictCopyPath(delta.path),
-                            title = title,
-                            message = message,
-                        ),
-                    )
-                }
             }
+        }
+    }
+
+    private fun showConflict(
+        path: String,
+        remote: RemoteState,
+        local: LocalState,
+        decision: ConflictDecision.Conflict,
+        metaSize: Long,
+        metaMtime: Long,
+    ) {
+        val fp = RemoteFingerprint(state = remote, size = metaSize, mtime = metaMtime)
+        if (dismissedRemote[path] == fp) return
+        if (_state.value.conflict != null) return
+        if (conflictFingerprint == fp && _state.value.conflict?.path == path) return
+        val remoteDeleted = remote == RemoteState.DELETED
+        val kind = when (local) {
+            LocalState.MOVED -> ConflictKind.MOVE
+            else -> if (remoteDeleted) ConflictKind.DELETE else ConflictKind.EDIT
+        }
+        val title = when (kind) {
+            ConflictKind.DELETE -> "Remote file deleted"
+            ConflictKind.MOVE -> "Move conflict"
+            ConflictKind.EDIT -> "File changed externally"
+        }
+        val message = when {
+            remoteDeleted -> "This file was deleted from the project folder but has local changes here."
+            local == LocalState.DIRTY -> "This file has unsaved edits and also changed in the project folder."
+            local == LocalState.PENDING_DELETE -> "This file was deleted here but changed in the project folder."
+            else -> "This file changed both locally and in the project folder."
+        }
+        conflictFingerprint = fp
+        _state.update {
+            it.copy(
+                conflict = ConflictUi(
+                    kind = kind,
+                    path = path,
+                    decision = decision,
+                    remoteDeleted = remoteDeleted,
+                    newPath = ConflictResolver.conflictCopyPath(path),
+                    title = title,
+                    message = message,
+                ),
+            )
         }
     }
 

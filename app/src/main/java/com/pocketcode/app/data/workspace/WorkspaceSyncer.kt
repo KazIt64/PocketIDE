@@ -3,6 +3,7 @@ package com.pocketcode.app.data.workspace
 import com.pocketcode.app.data.projects.FileMeta
 import com.pocketcode.app.data.projects.ProjectRepository
 import com.pocketcode.app.data.projects.SnapshotEntry
+import com.pocketcode.app.data.projects.WorkspaceStore
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -32,7 +33,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   base snapshot.
  */
 class WorkspaceSyncer(
-    private val repo: ProjectRepository,
+    private val repo: WorkspaceStore,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     data class ProjectRef(val id: String, val uri: String, val name: String)
@@ -70,6 +71,13 @@ class WorkspaceSyncer(
     private val pushFailures = ConcurrentHashMap<String, String>()
     private val pushJobs = ConcurrentHashMap<String, Job>()
     private val generationCounter = AtomicLong(0)
+
+    /**
+     * Serializes every remote listing/write and base-snapshot update. A poll
+     * must never observe a half-applied push (or vice versa), otherwise the
+     * app's own autosave looks like an external edit.
+     */
+    private val syncMutex = Mutex()
 
     fun attach(ref: ProjectRef) {
         project = ref
@@ -116,27 +124,7 @@ class WorkspaceSyncer(
         job = scope.launch(io, start = CoroutineStart.LAZY) {
             try {
                 mutex.withLock {
-                    if (!isCurrent()) return@withLock
-                    val bytes = repo.readMirrorBytes(p.id, key)
-                    if (bytes == null) {
-                        if (isCurrent()) {
-                            pendingPush.remove(key)
-                            _events.tryEmit(Event.PushFinished(key, success = true))
-                        }
-                        return@withLock
-                    }
-                    val ok = repo.pushBytes(p.id, p.uri, key, bytes)
-                    if (!isCurrent()) return@withLock
-                    if (ok) {
-                        pendingPush.remove(key)
-                        pushFailures.remove(key)
-                        _events.tryEmit(Event.PushFinished(key, success = true))
-                    } else {
-                        val message = "Could not save $key to the folder"
-                        pushFailures[key] = message
-                        // Keep the path pending so the banner's Retry can retry it.
-                        _events.tryEmit(Event.PushFinished(key, success = false, message = message))
-                    }
+                    performPush(p, key) { isCurrent() }
                 }
             } finally {
                 val self = job
@@ -145,6 +133,32 @@ class WorkspaceSyncer(
         }
         pushJobs[key] = job
         job.start()
+    }
+
+    private suspend fun performPush(p: ProjectRef, key: String, isCurrent: () -> Boolean) {
+        syncMutex.withLock {
+            if (!isCurrent()) return@withLock
+            val bytes = repo.readMirrorBytes(p.id, key)
+            if (bytes == null) {
+                if (isCurrent()) {
+                    pendingPush.remove(key)
+                    _events.tryEmit(Event.PushFinished(key, success = true))
+                }
+                return@withLock
+            }
+            val ok = repo.pushBytes(p.id, p.uri, key, bytes)
+            if (!isCurrent()) return@withLock
+            if (ok) {
+                pendingPush.remove(key)
+                pushFailures.remove(key)
+                _events.tryEmit(Event.PushFinished(key, success = true))
+            } else {
+                val message = "Could not save $key to the folder"
+                pushFailures[key] = message
+                // Keep the path pending so the banner's Retry can retry it.
+                _events.tryEmit(Event.PushFinished(key, success = false, message = message))
+            }
+        }
     }
 
     /**
@@ -170,66 +184,129 @@ class WorkspaceSyncer(
     /** Pull remote content into the mirror and advance the snapshot. */
     suspend fun pullRemote(path: String): RemoteRead? {
         val p = project ?: return null
-        val content = repo.pullRemote(p.id, p.uri, path) ?: return null
+        val content = syncMutex.withLock { repo.pullRemote(p.id, p.uri, path) } ?: return null
         return RemoteRead(content.bytes, content.size, content.mtime)
+    }
+
+    /** Create a remote directory under the sync lock. */
+    suspend fun createRemoteDir(path: String): Boolean {
+        val p = project ?: return false
+        return syncMutex.withLock { repo.createRemoteDir(p.uri, path) }
+    }
+
+    /** Push text (for example a new empty file) under the sync lock. */
+    suspend fun pushText(path: String, text: String): Boolean {
+        val p = project ?: return false
+        return syncMutex.withLock { repo.pushText(p.id, p.uri, path, text) }
+    }
+
+    /** Delete a remote file/directory under the sync lock. */
+    suspend fun deleteRemote(path: String): Boolean {
+        val p = project ?: return false
+        return syncMutex.withLock { repo.deleteRemote(p.id, p.uri, path) }
+    }
+
+    /** Rename a remote entry under the sync lock. */
+    suspend fun renameRemote(oldPath: String, newName: String): Boolean {
+        val p = project ?: return false
+        return syncMutex.withLock { repo.renameRemote(p.id, p.uri, oldPath, newName) }
     }
 
     suspend fun poll(localStates: Map<String, LocalState>): PollOutcome {
         val p = project ?: return PollOutcome.NoProject
-        val remote = repo.listRemote(p.uri) ?: return PollOutcome.Unreachable
-        val snapshot = repo.loadSnapshot(p.id)
-        val deltas = compare(snapshot.files, remote, localStates) { path ->
-            repo.readRemoteBytes(p.uri, path)?.let { ProjectRepository.sha256Hex(it) }
+        return syncMutex.withLock {
+            val remote = repo.listRemote(p.uri) ?: return@withLock PollOutcome.Unreachable
+            val snapshot = repo.loadSnapshot(p.id)
+            val result = compare(
+                snapshot = snapshot.files,
+                remote = remote,
+                localStates = localStates,
+                hashReader = { path -> repo.readRemoteBytes(p.uri, path)?.let { ProjectRepository.sha256Hex(it) } },
+                localHashReader = { path -> repo.readMirrorBytes(p.id, path)?.let { ProjectRepository.sha256Hex(it) } },
+            )
+            if (result.snapshotUpdates.isNotEmpty()) {
+                repo.saveSnapshot(p.id, snapshot.copy(files = snapshot.files + result.snapshotUpdates))
+            }
+            PollOutcome.Ok(result.deltas)
         }
-        return PollOutcome.Ok(deltas)
     }
 
     /** Check a single path's remote state against the snapshot (delete/rename checks). */
     suspend fun checkRemote(path: String, local: LocalState): RemoteDelta {
         val p = project ?: return RemoteDelta(path, RemoteState.UNCHANGED, local, ConflictDecision.Nothing)
         val key = repo.sanitizeRelative(path)
-        val remote = repo.listRemote(p.uri)
-            ?: return RemoteDelta(key, RemoteState.UNREACHABLE, local, ConflictDecision.ProviderError)
-        val snapshot = repo.loadSnapshot(p.id)
-        val remoteMap = remote.associateBy { it.path }
-        val delta = compare(
-            snapshot.files,
-            remote,
-            mapOf(key to local),
-            hashReader = { path -> repo.readRemoteBytes(p.uri, path)?.let { ProjectRepository.sha256Hex(it) } },
-        ).firstOrNull { it.path == key }
-        if (delta != null) return delta
+        return syncMutex.withLock {
+            val remote = repo.listRemote(p.uri)
+                ?: return@withLock RemoteDelta(key, RemoteState.UNREACHABLE, local, ConflictDecision.ProviderError)
+            val snapshot = repo.loadSnapshot(p.id)
+            val result = compare(
+                snapshot = snapshot.files,
+                remote = remote,
+                localStates = mapOf(key to local),
+                hashReader = { path -> repo.readRemoteBytes(p.uri, path)?.let { ProjectRepository.sha256Hex(it) } },
+                localHashReader = { path -> repo.readMirrorBytes(p.id, path)?.let { ProjectRepository.sha256Hex(it) } },
+            )
+            if (result.snapshotUpdates.isNotEmpty()) {
+                repo.saveSnapshot(p.id, snapshot.copy(files = snapshot.files + result.snapshotUpdates))
+            }
+            val delta = result.deltas.firstOrNull { it.path == key }
+            if (delta != null) return@withLock delta
 
-        // Not reported as changed; classify explicitly so callers always get a state.
-        val base = snapshot.files[key]
-        val meta = remoteMap[key]
-        val state = when {
-            meta == null && base != null -> RemoteState.DELETED
-            meta != null && base == null -> RemoteState.MODIFIED
-            meta == null -> RemoteState.UNCHANGED
-            else -> RemoteState.UNCHANGED
+            // Not reported as changed; classify explicitly so callers always get a state.
+            val settled = snapshot.files + result.snapshotUpdates
+            val base = settled[key]
+            val meta = remote.firstOrNull { it.path == key }
+            val state = when {
+                meta != null -> RemoteState.UNCHANGED
+                base != null -> RemoteState.DELETED
+                else -> RemoteState.UNCHANGED
+            }
+            RemoteDelta(key, state, local, ConflictResolver.decide(local, state), meta)
         }
-        return RemoteDelta(key, state, local, ConflictResolver.decide(local, state), meta)
     }
+
+    private data class CompareResult(
+        val deltas: List<RemoteDelta>,
+        val snapshotUpdates: Map<String, SnapshotEntry>,
+    )
 
     private suspend fun compare(
         snapshot: Map<String, SnapshotEntry>,
         remote: List<FileMeta>,
         localStates: Map<String, LocalState>,
         hashReader: suspend (String) -> String?,
-    ): List<RemoteDelta> {
+        localHashReader: suspend (String) -> String?,
+    ): CompareResult {
         val remoteMap = remote.associateBy { it.path }
         val paths = (snapshot.keys + remoteMap.keys).sorted()
         val deltas = ArrayList<RemoteDelta>()
+        val updates = HashMap<String, SnapshotEntry>()
         for (path in paths) {
             val base = snapshot[path]
             val meta = remoteMap[path]
             val local = localStates[path] ?: LocalState.CLEAN
-            val state = classify(base, meta, hashReader)
+            var state = classify(base, meta, hashReader)
+            if (state == RemoteState.MODIFIED && meta != null && local != LocalState.CLEAN) {
+                // The app writes the mirror before its SAF push lands. If the
+                // remote bytes already equal the local copy this is our own
+                // autosave, not an external edit: adopt it as the new base.
+                val remoteHash = hashReader(path)
+                val localHash = localHashReader(path)
+                if (remoteHash != null && localHash != null && remoteHash == localHash) {
+                    state = RemoteState.UNCHANGED
+                    updates[path] = SnapshotEntry(meta.size, meta.mtime, remoteHash)
+                }
+            } else if (state == RemoteState.UNCHANGED && base != null && meta != null &&
+                (base.size != meta.size || base.mtime != meta.mtime)
+            ) {
+                // Metadata-only drift (provider mtime rounding/lag): record the
+                // new listing so the same file is not re-hashed on every poll.
+                updates[path] = base.copy(size = meta.size, mtime = meta.mtime)
+            }
             if (state == RemoteState.UNCHANGED) continue
             deltas.add(RemoteDelta(path, state, local, ConflictResolver.decide(local, state), meta))
         }
-        return deltas
+        return CompareResult(deltas, updates)
     }
 
     private suspend fun classify(
@@ -256,41 +333,45 @@ class WorkspaceSyncer(
      */
     suspend fun hasRemoteChangesUnder(prefix: String): Boolean? {
         val p = project ?: return false
-        val remote = repo.listRemote(p.uri) ?: return null
-        val snapshot = repo.loadSnapshot(p.id)
-        val clean = repo.sanitizeRelative(prefix)
-        fun matches(path: String) = path == clean || path.startsWith("$clean/")
-        val remoteMap = remote.associateBy { it.path }
-        for (r in remote) {
-            if (!matches(r.path)) continue
-            val base = snapshot.files[r.path] ?: return true
-            if (base.size != r.size) return true
-            if (r.mtime != base.mtime || r.mtime == 0L) {
-                val hash = repo.readRemoteBytes(p.uri, r.path)?.let { ProjectRepository.sha256Hex(it) }
-                if (hash != base.sha256) return true
+        return syncMutex.withLock {
+            val remote = repo.listRemote(p.uri) ?: return@withLock null
+            val snapshot = repo.loadSnapshot(p.id)
+            val clean = repo.sanitizeRelative(prefix)
+            fun matches(path: String) = path == clean || path.startsWith("$clean/")
+            val remoteMap = remote.associateBy { it.path }
+            for (r in remote) {
+                if (!matches(r.path)) continue
+                val base = snapshot.files[r.path] ?: return@withLock true
+                if (base.size != r.size) return@withLock true
+                if (r.mtime != base.mtime || r.mtime == 0L) {
+                    val hash = repo.readRemoteBytes(p.uri, r.path)?.let { ProjectRepository.sha256Hex(it) }
+                    if (hash != base.sha256) return@withLock true
+                }
             }
+            for (path in snapshot.files.keys) {
+                if (matches(path) && path !in remoteMap) return@withLock true
+            }
+            false
         }
-        for (path in snapshot.files.keys) {
-            if (matches(path) && path !in remoteMap) return true
-        }
-        return false
     }
 
     /** Drops snapshot entries for files that no longer exist (used after directory deletes). */
     suspend fun forgetSnapshotPaths(paths: Collection<String>) {
         val p = project ?: return
-        val snapshot = repo.loadSnapshot(p.id)
-        val prefixes = paths.map { repo.sanitizeRelative(it) }
-        val kept = snapshot.files.filterKeys { key ->
-            prefixes.none { prefix -> key == prefix || key.startsWith("$prefix/") }
+        syncMutex.withLock {
+            val snapshot = repo.loadSnapshot(p.id)
+            val prefixes = paths.map { repo.sanitizeRelative(it) }
+            val kept = snapshot.files.filterKeys { key ->
+                prefixes.none { prefix -> key == prefix || key.startsWith("$prefix/") }
+            }
+            repo.saveSnapshot(p.id, snapshot.copy(files = kept))
         }
-        repo.saveSnapshot(p.id, snapshot.copy(files = kept))
     }
 
     /** Rebuilds the snapshot from the remote tree after directory operations. */
     suspend fun rebuildSnapshot() {
         val p = project ?: return
-        repo.rebuildSnapshot(p.id, p.uri)
+        syncMutex.withLock { repo.rebuildSnapshot(p.id, p.uri) }
     }
 
     /** Writes mirror content to a new path and enqueues a push (used by conflict copies). */
@@ -360,7 +441,7 @@ class WorkspaceSyncer(
                     repo.createLocalDir(p.id, target)
                     // Preserve empty folders in the SAF tree as well; files push their own parents.
                     if (file.listFiles()?.isEmpty() == true) {
-                        repo.createRemoteDir(p.uri, target)
+                        syncMutex.withLock { repo.createRemoteDir(p.uri, target) }
                     }
                     return@forEach
                 }

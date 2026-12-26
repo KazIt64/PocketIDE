@@ -33,7 +33,7 @@ data class ProjectSnapshot(val files: Map<String, SnapshotEntry> = emptyMap())
 class ProjectRepository(
     private val context: Context,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-) {
+) : WorkspaceStore {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     data class LocalRead(
@@ -58,13 +58,13 @@ class ProjectRepository(
 
     fun mirrorRoot(projectId: String): File = File(context.noBackupFilesDir, "workspaces/$projectId")
 
-    fun sanitizeRelative(path: String): String =
+    override fun sanitizeRelative(path: String): String =
         path.split('/').filter { it.isNotEmpty() && it != "." && it != ".." }.joinToString("/") { sanitizeName(it) }
 
     fun sanitizeName(raw: String): String =
         raw.replace('/', '_').replace('\u0000', '_').trim().let { if (it.isEmpty() || it == "." || it == "..") "untitled" else it }
 
-    fun mirrorFile(projectId: String, path: String): File {
+    override fun mirrorFile(projectId: String, path: String): File {
         val root = mirrorRoot(projectId).canonicalFile
         val cleaned = sanitizeRelative(path)
         require(cleaned.isNotEmpty()) { "Empty path" }
@@ -256,7 +256,7 @@ class ProjectRepository(
         }
     }
 
-    suspend fun writeLocalText(projectId: String, path: String, text: String): Boolean = withContext(io) {
+    override suspend fun writeLocalText(projectId: String, path: String, text: String): Boolean = withContext(io) {
         try {
             writeAtomic(mirrorFile(projectId, path), text.toByteArray(Charsets.UTF_8))
         } catch (_: Exception) {
@@ -264,7 +264,7 @@ class ProjectRepository(
         }
     }
 
-    suspend fun writeLocalBytes(projectId: String, path: String, bytes: ByteArray): Boolean = withContext(io) {
+    override suspend fun writeLocalBytes(projectId: String, path: String, bytes: ByteArray): Boolean = withContext(io) {
         try {
             writeAtomic(mirrorFile(projectId, path), bytes)
         } catch (_: Exception) {
@@ -316,7 +316,7 @@ class ProjectRepository(
         }
     }
 
-    suspend fun createLocalDir(projectId: String, path: String): Boolean = withContext(io) {
+    override suspend fun createLocalDir(projectId: String, path: String): Boolean = withContext(io) {
         try {
             val dir = mirrorFile(projectId, path)
             dir.mkdirs() || dir.isDirectory
@@ -415,7 +415,7 @@ class ProjectRepository(
     }
 
     /** SAF listing used by sync polling. Returns null when provider is unreachable/incomplete. */
-    suspend fun listRemote(treeUri: String): List<FileMeta>? = withContext(io) {
+    override suspend fun listRemote(treeUri: String): List<FileMeta>? = withContext(io) {
         val root = rootDoc(treeUri) ?: return@withContext null
         try {
             val nodes = listRemoteNodesLocked(root)
@@ -434,7 +434,7 @@ class ProjectRepository(
         }
     }
 
-    suspend fun readRemoteBytes(treeUri: String, path: String): ByteArray? = withContext(io) {
+    override suspend fun readRemoteBytes(treeUri: String, path: String): ByteArray? = withContext(io) {
         val root = rootDoc(treeUri) ?: return@withContext null
         val doc = findRemote(root, path) ?: return@withContext null
         try {
@@ -445,7 +445,7 @@ class ProjectRepository(
     }
 
     /** Writes [text] to the mirror file via SAF, creating parent folders/file if needed, and updates the snapshot. */
-    suspend fun readMirrorBytes(projectId: String, path: String): ByteArray? = withContext(io) {
+    override suspend fun readMirrorBytes(projectId: String, path: String): ByteArray? = withContext(io) {
         try {
             val file = mirrorFile(projectId, path)
             if (file.isFile && file.exists()) file.readBytes() else null
@@ -458,7 +458,7 @@ class ProjectRepository(
      * Reads the remote file, writes it atomically into the mirror and advances
      * the base snapshot. Returns null when the remote is missing/unreachable.
      */
-    suspend fun pullRemote(projectId: String, treeUri: String, path: String): RemoteContent? = withContext(io) {
+    override suspend fun pullRemote(projectId: String, treeUri: String, path: String): RemoteContent? = withContext(io) {
         try {
             val root = rootDoc(treeUri) ?: return@withContext null
             val doc = findRemote(root, path) ?: return@withContext null
@@ -529,7 +529,7 @@ class ProjectRepository(
         }
     }
 
-    suspend fun pushText(projectId: String, treeUri: String, path: String, text: String): Boolean = withContext(io) {
+    override suspend fun pushText(projectId: String, treeUri: String, path: String, text: String): Boolean = withContext(io) {
         try {
             val root = rootDoc(treeUri) ?: return@withContext false
             val doc = findOrCreateRemoteFile(root, path) ?: return@withContext false
@@ -549,7 +549,7 @@ class ProjectRepository(
         }
     }
 
-    suspend fun pushBytes(projectId: String, treeUri: String, path: String, bytes: ByteArray): Boolean = withContext(io) {
+    override suspend fun pushBytes(projectId: String, treeUri: String, path: String, bytes: ByteArray): Boolean = withContext(io) {
         try {
             val root = rootDoc(treeUri) ?: return@withContext false
             val doc = findOrCreateRemoteFile(root, path) ?: return@withContext false
@@ -568,13 +568,13 @@ class ProjectRepository(
         }
     }
 
-    suspend fun createRemoteDir(treeUri: String, path: String): Boolean = withContext(io) {
+    override suspend fun createRemoteDir(treeUri: String, path: String): Boolean = withContext(io) {
         val root = rootDoc(treeUri) ?: return@withContext false
         val segments = sanitizeRelative(path).split('/').filter { it.isNotEmpty() }
         ensureRemoteDir(root, segments) != null
     }
 
-    suspend fun deleteRemote(projectId: String, treeUri: String, path: String): Boolean = withContext(io) {
+    override suspend fun deleteRemote(projectId: String, treeUri: String, path: String): Boolean = withContext(io) {
         val root = rootDoc(treeUri) ?: return@withContext false
         val doc = findRemote(root, path) ?: run {
             removeSnapshotEntryInternal(projectId, path)
@@ -589,7 +589,7 @@ class ProjectRepository(
         }
     }
 
-    suspend fun renameRemote(projectId: String, treeUri: String, oldPath: String, newName: String): Boolean = withContext(io) {
+    override suspend fun renameRemote(projectId: String, treeUri: String, oldPath: String, newName: String): Boolean = withContext(io) {
         val root = rootDoc(treeUri) ?: return@withContext false
         val doc = findRemote(root, oldPath) ?: return@withContext false
         try {
@@ -650,7 +650,7 @@ class ProjectRepository(
         }
     }
 
-    suspend fun rebuildSnapshot(projectId: String, treeUri: String): ProjectSnapshot? = withContext(io) {
+    override suspend fun rebuildSnapshot(projectId: String, treeUri: String): ProjectSnapshot? = withContext(io) {
         rebuildSnapshotInternal(projectId, treeUri)
     }
 
@@ -706,9 +706,9 @@ class ProjectRepository(
         }
     }
 
-    suspend fun loadSnapshot(projectId: String): ProjectSnapshot = withContext(io) { loadSnapshotInternal(projectId) }
+    override suspend fun loadSnapshot(projectId: String): ProjectSnapshot = withContext(io) { loadSnapshotInternal(projectId) }
 
-    suspend fun saveSnapshot(projectId: String, snapshot: ProjectSnapshot) = withContext(io) {
+    override suspend fun saveSnapshot(projectId: String, snapshot: ProjectSnapshot) = withContext(io) {
         saveSnapshotInternal(projectId, snapshot)
     }
 

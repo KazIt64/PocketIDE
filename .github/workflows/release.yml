@@ -71,12 +71,13 @@ jobs:
 
           ### What's New
 
-          #### App Logo & Branding
-          - New PocketIDE launcher icon with adaptive foreground/background layers, legacy and round icons
-          - PocketIDE logo now shown on the welcome screen in both light and dark themes
+          #### Sync Bug Fixes
+          - Fixed "File changed externally" prompt appearing while typing when the app's own autosave was still syncing
+          - Remote file operations (create, rename, delete) now share the sync lock with polling and autosave
+          - Polling no longer overwrites or discards edits made while a remote update was being fetched
 
-          #### Included from v1.6.0
-          - On-device Python, JavaScript, Lua, SQLite and Java engines, multi-tab terminal, SQL workspace, Java compiler diagnostics and per-project run mapping
+          #### Included from v1.6.1
+          - PocketIDE launcher icon and Welcome screen logo; on-device Python, JavaScript, Lua, SQLite and Java engines, terminal, SQL workspace and Java diagnostics
 
           ### Install
 
@@ -84,7 +85,7 @@ jobs:
           2. Open it on your Android device and allow installs from unknown sources if asked.
 
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
-          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.6.0...${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.6.1...${TAG}
           EOF
 
       - name: Create GitHub Release
