@@ -3,6 +3,7 @@ package com.pocketcode.app.ui
 import com.pocketcode.app.data.projects.OpenedProject
 import com.pocketcode.app.data.projects.ProjectFile
 import com.pocketcode.app.data.settings.AppSettings
+import com.pocketcode.app.data.update.UpdateUiState
 import com.pocketcode.app.data.workspace.CodeSymbol
 import com.pocketcode.app.data.workspace.ConflictDecision
 import com.pocketcode.app.data.workspace.LintDiagnostic
@@ -249,6 +250,7 @@ data class MainUiState(
     val providerUnreachable: Boolean = false,
     val pendingPushes: Int = 0,
     val pushFailure: String? = null,
+    val update: UpdateUiState = UpdateUiState(),
 ) {
     val activeTab: EditorTab? get() = tabs.firstOrNull { it.path == activePath }
 

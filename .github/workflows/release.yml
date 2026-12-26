@@ -51,7 +51,35 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Configure optional release signing
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ]; then
+            echo "No RELEASE_KEYSTORE_BASE64 secret; using the debug signing fallback."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "::error::RELEASE_KEYSTORE_BASE64 is set, but RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS or RELEASE_KEY_PASSWORD is missing."
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/pocketide-release.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
+
       - name: Build release APK
+        env:
+          RELEASE_KEYSTORE_PATH: ${{ steps.signing.outputs.enabled == 'true' && steps.signing.outputs.path || '' }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --console=plain
 
       - name: Prepare release APK and notes
@@ -71,21 +99,24 @@ jobs:
 
           ### What's New
 
-          #### Sync Bug Fixes
-          - Fixed "File changed externally" prompt appearing while typing when the app's own autosave was still syncing
-          - Remote file operations (create, rename, delete) now share the sync lock with polling and autosave
-          - Polling no longer overwrites or discards edits made while a remote update was being fetched
+          #### In-App Updates
+          - Checks GitHub Releases once a day when the app opens, and on demand under Settings → Updates
+          - Shows an update banner, release notes, download progress and a cancel action
+          - Verifies the APK's SHA-256 digest, package name, version and signing certificate before opening Android's installer
+          - Asks for install permission when needed and offers a release-page fallback for manual installs
+          - Surfaces available updates in the header menu and on the Welcome screen
 
-          #### Included from v1.6.1
-          - PocketIDE launcher icon and Welcome screen logo; on-device Python, JavaScript, Lua, SQLite and Java engines, terminal, SQL workspace and Java diagnostics
+          #### Included from v1.6.2
+          - Fixed the false "File changed externally" prompt while autosaving
 
           ### Install
 
           1. Download \`pocket-code-${TAG}.apk\` below.
           2. Open it on your Android device and allow installs from unknown sources if asked.
+          3. If Android reports a signature conflict while installing over v1.6.2 or earlier, uninstall the old copy first and reopen your project folder afterward. Project files stay on your device.
 
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
-          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.6.1...${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.6.2...${TAG}
           EOF
 
       - name: Create GitHub Release

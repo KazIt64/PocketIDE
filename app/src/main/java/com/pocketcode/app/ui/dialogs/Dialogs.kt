@@ -49,6 +49,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.pocketcode.app.data.projects.ProjectFile
 import com.pocketcode.app.data.projects.Templates
+import com.pocketcode.app.data.update.UpdatePhase
+import com.pocketcode.app.data.update.UpdateText
 import com.pocketcode.app.data.workspace.ConflictResolution
 import com.pocketcode.app.data.workspace.ImportConflictChoice
 import com.pocketcode.app.ui.InputAction
@@ -448,6 +450,82 @@ fun PocketBanners(vm: MainViewModel, state: MainUiState) {
             onAction = { vm.retryProvider() },
             onSecondary = { vm.reopenFolderPicker() },
         )
+    }
+    UpdateBanner(vm, state)
+}
+
+@Composable
+private fun UpdateBanner(vm: MainViewModel, state: MainUiState) {
+    val colors = LocalPocketColors.current
+    val update = state.update
+    val release = update.release ?: return
+    if (update.bannerDismissed) return
+    when (update.phase) {
+        UpdatePhase.AVAILABLE -> Banner(
+            text = "PocketIDE ${release.displayVersion} is available (${UpdateText.formatBytes(release.assetSize)}).",
+            background = colors.ac.copy(alpha = 0.16f),
+            actionLabel = "Update",
+            actionSecondary = "Later",
+            onAction = { vm.downloadUpdate() },
+            onSecondary = { vm.dismissUpdateBanner() },
+        )
+        UpdatePhase.DOWNLOADING -> Banner(
+            text = if (update.totalBytes > 0L) {
+                "Downloading PocketIDE ${release.displayVersion}… ${update.percent}%"
+            } else {
+                "Downloading PocketIDE ${release.displayVersion}…"
+            },
+            background = colors.ac.copy(alpha = 0.16f),
+            actionLabel = "View",
+            actionSecondary = "Cancel",
+            onAction = { vm.openSettings() },
+            onSecondary = { vm.cancelUpdateDownload() },
+        )
+        UpdatePhase.VERIFYING -> Banner(
+            text = "Verifying PocketIDE ${release.displayVersion}…",
+            background = colors.ac.copy(alpha = 0.16f),
+            actionLabel = "View",
+            onAction = { vm.openSettings() },
+        )
+        UpdatePhase.READY -> Banner(
+            text = "PocketIDE ${release.displayVersion} is ready to install.",
+            background = colors.ac.copy(alpha = 0.16f),
+            actionLabel = "Install",
+            actionSecondary = "Later",
+            onAction = { vm.installUpdate() },
+            onSecondary = { vm.dismissUpdateBanner() },
+        )
+        UpdatePhase.NEEDS_PERMISSION -> Banner(
+            text = "Allow installs to finish updating to PocketIDE ${release.displayVersion}.",
+            background = colors.ac.copy(alpha = 0.16f),
+            actionLabel = "Allow",
+            actionSecondary = "Later",
+            onAction = { vm.installUpdate() },
+            onSecondary = { vm.dismissUpdateBanner() },
+        )
+        UpdatePhase.INSTALLING -> Banner(
+            text = "Confirm the update in Android's installer.",
+            background = colors.ac.copy(alpha = 0.16f),
+            actionLabel = "View",
+            onAction = { vm.openSettings() },
+        )
+        UpdatePhase.MANUAL_REQUIRED -> Banner(
+            text = "PocketIDE ${release.displayVersion} needs a manual install (signing key changed).",
+            background = colors.danger.copy(alpha = 0.16f),
+            actionLabel = "Release page",
+            actionSecondary = "Later",
+            onAction = { vm.openUpdateReleasePage() },
+            onSecondary = { vm.dismissUpdateBanner() },
+        )
+        UpdatePhase.FAILED -> Banner(
+            text = update.message ?: "Couldn't update PocketIDE.",
+            background = colors.danger.copy(alpha = 0.16f),
+            actionLabel = "Retry",
+            actionSecondary = "Details",
+            onAction = { vm.downloadUpdate() },
+            onSecondary = { vm.openSettings() },
+        )
+        else -> Unit
     }
 }
 

@@ -158,6 +158,7 @@ object PocketIcons {
     )
     val Import = strokeIcon("Import", "M12 4v11M7.5 10.5 12 15l4.5-4.5", "M4 19h16")
     val Export = strokeIcon("Export", "M12 15V4M7.5 8.5 12 4l4.5 4.5", "M4 19h16")
+    val Download = strokeIcon("Download", "M12 4v11M7.5 10.5 12 15l4.5-4.5", "M4 19h16")
     val Archive = strokeIcon(
         "Archive",
         "M4 5h16v14H4z",

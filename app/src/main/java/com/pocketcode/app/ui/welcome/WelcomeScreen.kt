@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.pocketcode.app.R
 import com.pocketcode.app.data.projects.PinnedItem
 import com.pocketcode.app.data.projects.RecentProject
+import com.pocketcode.app.data.update.UpdatePhase
 import com.pocketcode.app.ui.MainUiState
 import com.pocketcode.app.ui.theme.LanguageBadge
 import com.pocketcode.app.ui.theme.LocalPocketColors
@@ -171,13 +172,37 @@ fun WelcomeScreen(
                 }
 
                 WelcomeSectionHeader("Quick start")
+                val quickItems = buildList {
+                    val update = state.update
+                    val release = update.release
+                    if (release != null) {
+                        val meta = when (update.phase) {
+                            UpdatePhase.AVAILABLE -> "GitHub release available"
+                            UpdatePhase.DOWNLOADING -> "Downloading… ${update.percent}%"
+                            UpdatePhase.VERIFYING -> "Verifying download…"
+                            UpdatePhase.READY -> "Ready to install"
+                            UpdatePhase.NEEDS_PERMISSION -> "Install permission needed"
+                            UpdatePhase.INSTALLING -> "Confirm in Android's installer"
+                            UpdatePhase.MANUAL_REQUIRED -> "Manual install needed"
+                            UpdatePhase.FAILED -> "Update failed — open details"
+                            else -> "GitHub release available"
+                        }
+                        add(
+                            QuickItem(
+                                label = "Update to ${release.displayVersion}",
+                                icon = PocketIcons.Download,
+                                meta = meta,
+                                onClick = onOpenSettings,
+                            ),
+                        )
+                    }
+                    add(QuickItem("Open folder…", PocketIcons.FolderOpen, "Browse a project folder", onOpenFolder))
+                    add(QuickItem("New project…", PocketIcons.Plus, "Create project from template", onNewProject))
+                    add(QuickItem("Keyboard shortcuts", PocketIcons.Keyboard, "Hardware keys and snippets", onOpenShortcuts))
+                    add(QuickItem("Settings", PocketIcons.Gear, "Editor, theme, key bar", onOpenSettings))
+                }
                 WelcomeGrid(
-                    items = listOf(
-                        QuickItem("Open folder…", PocketIcons.FolderOpen, "Browse a project folder", onOpenFolder),
-                        QuickItem("New project…", PocketIcons.Plus, "Create project from template", onNewProject),
-                        QuickItem("Keyboard shortcuts", PocketIcons.Keyboard, "Hardware keys and snippets", onOpenShortcuts),
-                        QuickItem("Settings", PocketIcons.Gear, "Editor, theme, key bar", onOpenSettings),
-                    ),
+                    items = quickItems,
                     key = { it.label },
                 ) { item ->
                     QuickCard(item)

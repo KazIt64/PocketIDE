@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pocketcode.app.data.update.UpdatePhase
 import com.pocketcode.app.data.workspace.MarkdownLinks
 import com.pocketcode.app.ui.MainUiState
 import com.pocketcode.app.ui.MainViewModel
@@ -247,10 +248,13 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                 onClick = { vm.runRequested() },
             )
             Box {
+                val update = state.update
+                val updateRelease = update.release
                 PocketIconButton(
                     icon = PocketIcons.More,
                     contentDescription = "More actions",
                     onClick = { moreMenu = true },
+                    active = updateRelease != null && update.phase != UpdatePhase.INSTALLING,
                     size = 44.dp,
                 )
                 DropdownMenu(
@@ -260,6 +264,25 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                 ) {
                     val close = { moreMenu = false }
                     val markdown = tab != null && MarkdownLinks.hasMarkdownExtension(tab.path)
+                    if (updateRelease != null && update.phase != UpdatePhase.INSTALLING) {
+                        val updateSubtitle = when (update.phase) {
+                            UpdatePhase.AVAILABLE -> "Download available"
+                            UpdatePhase.DOWNLOADING -> "Downloading… ${update.percent}%"
+                            UpdatePhase.VERIFYING -> "Verifying download…"
+                            UpdatePhase.READY -> "Ready to install"
+                            UpdatePhase.NEEDS_PERMISSION -> "Install permission needed"
+                            UpdatePhase.MANUAL_REQUIRED -> "Manual install needed"
+                            UpdatePhase.FAILED -> "Update failed — tap for details"
+                            else -> null
+                        }
+                        PocketMenuItem(
+                            text = "Update to ${updateRelease.displayVersion}…",
+                            onClick = { close(); vm.openSettings() },
+                            icon = PocketIcons.Download,
+                            subtitle = updateSubtitle,
+                        )
+                        HorizontalDivider(color = colors.ln)
+                    }
                     PocketMenuItem("Save all", { close(); vm.saveAllNow() }, icon = PocketIcons.Save, subtitle = "Ctrl+S")
                     if (hasTab) {
                         PocketMenuItem(

@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pocketcode.app.BuildConfig
 import com.pocketcode.app.data.settings.KeyBarConfig
 import com.pocketcode.app.data.settings.SettingsDefaults
 import com.pocketcode.app.data.settings.ThemeMode
@@ -475,13 +476,15 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                 }
             }
 
+            UpdatesSection(vm, state)
+
             PocketSectionLabel("About")
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
-                    text = "PocketIDE 1.6.2 (22)",
+                    text = "PocketIDE ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     color = colors.fg,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,

@@ -28,6 +28,8 @@ import com.pocketcode.app.data.settings.KeyBarConfig
 import com.pocketcode.app.data.settings.KeyDef
 import com.pocketcode.app.data.settings.SettingsRepository
 import com.pocketcode.app.data.settings.ThemeMode
+import com.pocketcode.app.data.update.AppUpdater
+import com.pocketcode.app.data.update.UpdatePhase
 import com.pocketcode.app.data.workspace.CodeSymbol
 import com.pocketcode.app.data.workspace.ConflictDecision
 import com.pocketcode.app.data.workspace.ConflictResolution
@@ -99,6 +101,7 @@ class MainViewModel(
     private val syncer: WorkspaceSyncer,
     private val runCoordinator: RunCoordinator,
     val terminalEngine: TerminalEngine,
+    private val updater: AppUpdater,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(MainUiState())
@@ -117,6 +120,9 @@ class MainViewModel(
     private var sessionJob: Job? = null
     private var messageJob: Job? = null
     private var structureJob: Job? = null
+    private var updateCheckJob: Job? = null
+    private var updateDownloadJob: Job? = null
+    private var updateInstallJob: Job? = null
     private var suppressSuggestion = false
     private var loadingEditor = false
     private var lastAppliedSettings: AppSettings? = null
@@ -172,7 +178,14 @@ class MainViewModel(
 
     private var conflictFingerprint: RemoteFingerprint? = null
 
+    private val updatePrefs = appContext.getSharedPreferences(AppUpdater.UPDATE_PREFS, Context.MODE_PRIVATE)
+
     init {
+        viewModelScope.launch {
+            updater.state.collect { update ->
+                _state.update { it.copy(update = update) }
+            }
+        }
         viewModelScope.launch {
             settingsRepo.settings.collect { settings ->
                 val previous = lastAppliedSettings
@@ -283,6 +296,8 @@ class MainViewModel(
     fun onAppForeground() {
         appForeground = true
         startPolling()
+        updater.onAppForeground()
+        maybeAutoCheckForUpdates()
     }
 
     fun onAppBackground() {
@@ -296,6 +311,76 @@ class MainViewModel(
                 persistSessionNow()
             }
         }
+    }
+
+    // --- App updates ---
+
+    private fun maybeAutoCheckForUpdates() {
+        val update = updater.state.value
+        val checkable = update.phase == UpdatePhase.IDLE ||
+            update.phase == UpdatePhase.UP_TO_DATE ||
+            update.phase == UpdatePhase.AVAILABLE ||
+            update.phase == UpdatePhase.MANUAL_REQUIRED ||
+            update.phase == UpdatePhase.FAILED
+        if (!checkable) return
+        if (updateCheckJob?.isActive == true) return
+        val now = System.currentTimeMillis()
+        val last = updatePrefs.getLong(AppUpdater.KEY_LAST_CHECK, 0L)
+        if (last > 0L && now >= last && now - last < AppUpdater.AUTO_CHECK_INTERVAL_MS) return
+        startUpdateCheck()
+    }
+
+    fun checkForUpdates() {
+        if (updateCheckJob?.isActive == true) return
+        startUpdateCheck()
+    }
+
+    private fun startUpdateCheck() {
+        val dismissedTag = updatePrefs.getString(AppUpdater.KEY_DISMISSED_TAG, "").orEmpty()
+        updateCheckJob = viewModelScope.launch {
+            updater.checkForUpdates(dismissedTag)
+        }
+    }
+
+    fun downloadUpdate() {
+        if (updateDownloadJob?.isActive == true) return
+        val update = updater.state.value
+        if (update.release == null) return
+        if (update.phase != UpdatePhase.AVAILABLE && update.phase != UpdatePhase.FAILED) return
+        updateDownloadJob = viewModelScope.launch { updater.downloadUpdate() }
+    }
+
+    fun cancelUpdateDownload() {
+        updater.cancelDownload()
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+    }
+
+    fun installUpdate() {
+        val update = updater.state.value
+        if (update.release == null) return
+        if (update.phase != UpdatePhase.READY && update.phase != UpdatePhase.NEEDS_PERMISSION) return
+        if (updateInstallJob?.isActive == true) return
+        updateInstallJob = viewModelScope.launch { updater.installUpdate() }
+    }
+
+    fun openUpdateReleasePage() {
+        val url = updater.state.value.release?.htmlUrl
+            ?.takeIf { it.startsWith("https://") }
+            ?: AppUpdater.RELEASES_PAGE
+        val opened = runCatching {
+            appContext.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }.isSuccess
+        if (!opened) showMessage("Couldn't open the release page in a browser.")
+    }
+
+    fun dismissUpdateBanner() {
+        val tag = updater.state.value.release?.tagName ?: return
+        updatePrefs.edit().putString(AppUpdater.KEY_DISMISSED_TAG, tag).apply()
+        updater.dismissBanner()
     }
 
     fun handleEscape(): Boolean {
@@ -3896,6 +3981,13 @@ class MainViewModel(
 
     override fun onCleared() {
         pollJob?.cancel()
+        updateCheckJob?.cancel()
+        updateCheckJob = null
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        updateInstallJob?.cancel()
+        updateInstallJob = null
+        updater.cancelDownload()
         suggestionJob?.cancel()
         findJob?.cancel()
         findInFilesJob?.cancel()
@@ -3951,6 +4043,7 @@ class MainViewModel(
                     container.workspaceSyncer,
                     container.runCoordinator,
                     container.terminalEngine,
+                    container.appUpdater,
                 )
             }
         }
