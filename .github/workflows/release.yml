@@ -82,7 +82,41 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --console=plain
 
+      - name: Verify APK signing certificate
+        id: verify
+        env:
+          EXPECTED_CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          APKSIGNER="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          CERTS="$("$APKSIGNER" verify --print-certs "$APK")"
+          echo "$CERTS"
+          FINGERPRINT="$(printf '%s\n' "$CERTS" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr -d ':' | tr 'A-F' 'a-f')"
+          if [ -z "$FINGERPRINT" ]; then
+            echo "::error::Could not read the APK signing certificate."
+            exit 1
+          fi
+          echo "signing_sha256=$FINGERPRINT" >> "$GITHUB_OUTPUT"
+          {
+            echo "### APK signing certificate"
+            echo ""
+            echo "- SHA-256: \`$FINGERPRINT\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          EXPECTED="$(printf '%s' "${EXPECTED_CERT_SHA256:-}" | tr -d ':' | tr 'A-F' 'a-f')"
+          if [ -n "$EXPECTED" ]; then
+            if [ "$FINGERPRINT" != "$EXPECTED" ]; then
+              echo "::error::APK signing certificate $FINGERPRINT does not match RELEASE_CERT_SHA256 ($EXPECTED). Refusing to publish an update that cannot install over previous releases."
+              exit 1
+            fi
+          elif [ "${{ steps.signing.outputs.enabled }}" != "true" ]; then
+            echo "::warning::Release signing secrets are not configured; this release uses an ephemeral debug key, so in-app updates from it cannot be installed over future releases signed with a different key. Configure RELEASE_KEYSTORE_BASE64/RELEASE_KEYSTORE_PASSWORD/RELEASE_KEY_ALIAS/RELEASE_KEY_PASSWORD and set the RELEASE_CERT_SHA256 repository variable."
+          fi
+
       - name: Prepare release APK and notes
+        env:
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+          SIGNING_SHA256: ${{ steps.verify.outputs.signing_sha256 }}
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
@@ -119,6 +153,9 @@ jobs:
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
           **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.7.0...${TAG}
           EOF
+          if [ "${SIGNING_ENABLED:-false}" != "true" ]; then
+            printf '\n> **Signing note:** This build used the temporary debug signing fallback (certificate SHA-256 `%s`). Future updates signed with a different key will require a one-time manual reinstall.\n' "$SIGNING_SHA256" >> release-notes.md
+          fi
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
