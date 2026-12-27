@@ -99,24 +99,25 @@ jobs:
 
           ### What's New
 
-          #### In-App Updates
-          - Checks GitHub Releases once a day when the app opens, and on demand under Settings → Updates
-          - Shows an update banner, release notes, download progress and a cancel action
-          - Verifies the APK's SHA-256 digest, package name, version and signing certificate before opening Android's installer
-          - Asks for install permission when needed and offers a release-page fallback for manual installs
-          - Surfaces available updates in the header menu and on the Welcome screen
+          #### Code Formatter
+          - Added a native, offline code formatter for 20 languages: JavaScript, TypeScript, JSX, TSX, HTML, XML, CSS, JSON, Markdown, Java, Kotlin, C, C++, C#, Rust, Go, PHP, SQL, YAML and Python
+          - Format the active file from the header menu, the command palette or with Shift+Alt+F
+          - Formatting is undoable and preserves strings, comments, template literals, raw markup content and indentation-sensitive syntax
+          - Malformed or ambiguous input is left untouched instead of being changed unsafely
+          - Added Settings → Editor → Format on save, which formats the active file when saving with Ctrl+S
 
-          #### Included from v1.6.2
+          #### Included from v1.7.0
+          - In-App Updates: daily and on-demand checks, update banner, APK verification and installer launch
           - Fixed the false "File changed externally" prompt while autosaving
 
           ### Install
 
           1. Download \`pocket-code-${TAG}.apk\` below.
           2. Open it on your Android device and allow installs from unknown sources if asked.
-          3. If Android reports a signature conflict while installing over v1.6.2 or earlier, uninstall the old copy first and reopen your project folder afterward. Project files stay on your device.
+          3. If Android reports a signature conflict while installing over v1.7.0 or earlier, uninstall the old copy first and reopen your project folder afterward. Project files stay on your device.
 
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
-          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.6.2...${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.7.0...${TAG}
           EOF
 
       - name: Create GitHub Release
