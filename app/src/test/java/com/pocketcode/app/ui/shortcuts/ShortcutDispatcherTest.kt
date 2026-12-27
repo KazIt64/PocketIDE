@@ -86,6 +86,24 @@ class ShortcutDispatcherTest {
     }
 
     @Test
+    fun formatShortcutIsShiftAltFAndSingleShot() {
+        assertEquals(
+            ShortcutDispatcher.Combo(KeyEvent.KEYCODE_F, ctrl = false, shift = true, alt = true),
+            match(KeyEvent.KEYCODE_F, alt or shift),
+        )
+        assertEquals(
+            ShortcutDispatcher.Combo(KeyEvent.KEYCODE_F, true, true, false),
+            match(KeyEvent.KEYCODE_F, ctrl or shift),
+        )
+        assertNull("Alt+F alone isn't bound", match(KeyEvent.KEYCODE_F, alt))
+        assertNull(match(KeyEvent.KEYCODE_F, shift))
+        assertNull(match(KeyEvent.KEYCODE_F, ctrl or alt))
+        assertNull(match(KeyEvent.KEYCODE_F, ctrl or alt or shift))
+        assertNull("Format shortcut does not auto-repeat", match(KeyEvent.KEYCODE_F, alt or shift, repeatCount = 1))
+        assertNull(match(KeyEvent.KEYCODE_F, alt or shift, action = KeyEvent.ACTION_UP))
+    }
+
+    @Test
     fun keyUpAndMetaCombinationsAreIgnored() {
         assertNull(match(KeyEvent.KEYCODE_S, ctrl, action = KeyEvent.ACTION_UP))
         assertNull(match(KeyEvent.KEYCODE_DPAD_DOWN, alt, action = KeyEvent.ACTION_UP))

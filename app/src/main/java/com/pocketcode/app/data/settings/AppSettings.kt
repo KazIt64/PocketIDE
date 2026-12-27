@@ -13,6 +13,7 @@ object SettingsDefaults {
     const val TAB_SIZE = 2
     const val WORD_WRAP = false
     const val LINE_NUMBERS = true
+    const val FORMAT_ON_SAVE = false
     const val LARGE_TEXT = false
     const val OPEN_IN_BROWSER = false
     const val SHOW_HIDDEN = false
@@ -38,6 +39,7 @@ data class AppSettings(
     val tabSize: Int = SettingsDefaults.TAB_SIZE,
     val wordWrap: Boolean = SettingsDefaults.WORD_WRAP,
     val lineNumbers: Boolean = SettingsDefaults.LINE_NUMBERS,
+    val formatOnSave: Boolean = SettingsDefaults.FORMAT_ON_SAVE,
     val largeText: Boolean = SettingsDefaults.LARGE_TEXT,
     val openInBrowser: Boolean = SettingsDefaults.OPEN_IN_BROWSER,
     val showHidden: Boolean = SettingsDefaults.SHOW_HIDDEN,

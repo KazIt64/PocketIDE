@@ -74,6 +74,7 @@ private val HARDWARE_SHORTCUTS = listOf(
     HwShortcut("Ctrl+W", "Close tab"),
     HwShortcut("Ctrl+B", "Toggle project panel"),
     HwShortcut("Ctrl+/", "Toggle comment"),
+    HwShortcut("Shift+Alt+F", "Format document"),
     HwShortcut("Alt+Up", "Move line up"),
     HwShortcut("Alt+Down", "Move line down"),
     HwShortcut("Shift+Alt+Down", "Duplicate line"),
@@ -365,6 +366,12 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                 title = "Line numbers",
                 checked = s.lineNumbers,
                 onCheckedChange = { vm.setLineNumbers(it) },
+            )
+            PocketSwitchRow(
+                title = "Format on save",
+                checked = s.formatOnSave,
+                onCheckedChange = { vm.setFormatOnSave(it) },
+                subtitle = "Format the active file when saving with Ctrl+S",
             )
             PocketSwitchRow(
                 title = "Open HTML in browser",

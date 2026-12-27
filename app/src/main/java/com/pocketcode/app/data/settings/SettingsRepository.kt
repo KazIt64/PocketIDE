@@ -40,6 +40,7 @@ class SettingsRepository(private val context: Context) {
         val tabSize = intPreferencesKey("editor.tabSize")
         val wordWrap = booleanPreferencesKey("editor.wordWrap")
         val lineNumbers = booleanPreferencesKey("editor.lineNumbers")
+        val formatOnSave = booleanPreferencesKey("editor.formatOnSave")
         val largeText = booleanPreferencesKey("ui.largeText")
         val openInBrowser = booleanPreferencesKey("editor.openInBrowser")
         val showHidden = booleanPreferencesKey("files.showHidden")
@@ -78,6 +79,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setTabSize(size: Int) = update { it.copy(tabSize = if (size in SettingsDefaults.TAB_SIZES) size else 2) }
     suspend fun setWordWrap(enabled: Boolean) = update { it.copy(wordWrap = enabled) }
     suspend fun setLineNumbers(enabled: Boolean) = update { it.copy(lineNumbers = enabled) }
+    suspend fun setFormatOnSave(enabled: Boolean) = update { it.copy(formatOnSave = enabled) }
     suspend fun setLargeText(enabled: Boolean) = update { it.copy(largeText = enabled) }
     suspend fun setOpenInBrowser(enabled: Boolean) = update { it.copy(openInBrowser = enabled) }
     suspend fun setShowHidden(enabled: Boolean) = update { it.copy(showHidden = enabled) }
@@ -169,6 +171,7 @@ class SettingsRepository(private val context: Context) {
             tabSize = this[Keys.tabSize] ?: defaults.tabSize,
             wordWrap = this[Keys.wordWrap] ?: defaults.wordWrap,
             lineNumbers = this[Keys.lineNumbers] ?: defaults.lineNumbers,
+            formatOnSave = this[Keys.formatOnSave] ?: defaults.formatOnSave,
             largeText = this[Keys.largeText] ?: defaults.largeText,
             openInBrowser = this[Keys.openInBrowser] ?: defaults.openInBrowser,
             showHidden = this[Keys.showHidden] ?: defaults.showHidden,
@@ -196,6 +199,7 @@ class SettingsRepository(private val context: Context) {
         this[Keys.tabSize] = s.tabSize
         this[Keys.wordWrap] = s.wordWrap
         this[Keys.lineNumbers] = s.lineNumbers
+        this[Keys.formatOnSave] = s.formatOnSave
         this[Keys.largeText] = s.largeText
         this[Keys.openInBrowser] = s.openInBrowser
         this[Keys.showHidden] = s.showHidden

@@ -303,6 +303,13 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                     PocketMenuItem("Replace in project", { close(); vm.openFindInFiles(true) }, icon = PocketIcons.Edit, subtitle = "Ctrl+Shift+H")
                     PocketMenuItem("Go to line…", { close(); vm.openGoToLine() }, icon = PocketIcons.Command, subtitle = "Ctrl+G", enabled = hasTab)
                     PocketMenuItem("Toggle comment", { close(); vm.toggleComment() }, icon = PocketIcons.Edit, subtitle = "Ctrl+/", enabled = hasTab)
+                    PocketMenuItem(
+                        text = "Format document",
+                        onClick = { close(); vm.formatDocument() },
+                        icon = PocketIcons.Edit,
+                        subtitle = "Shift+Alt+F",
+                        enabled = hasTab && tab?.readOnly == false,
+                    )
                     PocketMenuItem("Close tab", { close(); vm.closeActiveTab() }, icon = PocketIcons.Close, subtitle = "Ctrl+W", enabled = hasTab)
                     PocketMenuItem("SQL workspace", { close(); vm.openSqlWorkspace() }, icon = PocketIcons.Database)
                     HorizontalDivider(color = colors.ln)

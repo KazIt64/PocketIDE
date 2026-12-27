@@ -66,6 +66,7 @@ import com.pocketcode.app.data.workspace.run.completion.CompletionContext
 import com.pocketcode.app.data.workspace.run.completion.CompletionItem
 import com.pocketcode.app.data.workspace.run.completion.CompletionManager
 import com.pocketcode.app.editor.Abbreviations
+import com.pocketcode.app.editor.CodeFormatter
 import com.pocketcode.app.editor.EditorTextOps
 import com.pocketcode.app.editor.InlineSuggestions
 import com.pocketcode.app.editor.InlineSuggestions.Suggestion
@@ -512,6 +513,12 @@ class MainViewModel(
         }
         if (alt && !ctrl) {
             when (keyCode) {
+                KeyEvent.KEYCODE_F -> {
+                    if (shift) {
+                        formatDocument()
+                        return true
+                    }
+                }
                 KeyEvent.KEYCODE_DPAD_UP -> {
                     moveActiveLines(up = true)
                     return true
@@ -595,9 +602,88 @@ class MainViewModel(
     }
 
     fun saveAllNow() {
+        if (_state.value.settings.formatOnSave) {
+            formatActiveDocument(announce = false)
+        }
         viewModelScope.launch {
             flushDirty()
         }
+    }
+
+    // --- Format document ---
+
+    fun formatDocument() {
+        formatActiveDocument(announce = true)
+    }
+
+    private fun formatActiveDocument(announce: Boolean): Boolean {
+        val tab = activeTab() ?: return false
+        if (tab.readOnly) {
+            if (announce) showMessage("This file is read-only")
+            return false
+        }
+        if (!Languages.hasFormat(tab.languageId)) {
+            if (announce) showMessage("No formatter available for ${Languages.get(tab.languageId).name}")
+            return false
+        }
+        val c = controller ?: return false
+        if (c.currentPath != tab.path) return false
+        val original = tab.text
+        val formatted = CodeFormatter.format(
+            original,
+            tab.languageId,
+            tabWidth = _state.value.settings.tabSize,
+        )
+        if (formatted == null) {
+            if (announce) showMessage("Couldn't format ${tab.name} safely")
+            return false
+        }
+        if (formatted == original) {
+            if (announce) showMessage("Already formatted")
+            return false
+        }
+        val oldLines = c.lineTexts()
+        val lastLine = (oldLines.size - 1).coerceAtLeast(0)
+        val lastCol = oldLines.getOrNull(lastLine)?.length ?: 0
+        val newLines = formatted.split('\n')
+        val cursorLine = tab.cursorLine.coerceIn(0, (newLines.size - 1).coerceAtLeast(0))
+        val cursorCol = tab.cursorCol.coerceIn(0, newLines[cursorLine].length)
+        c.applyLineEdit(
+            EditorTextOps.LineEdit(
+                startLine = 0,
+                startCol = 0,
+                endLine = lastLine,
+                endCol = lastCol,
+                replacement = formatted,
+                newCursorLine = cursorLine,
+                newCursorCol = cursorCol,
+            ),
+        )
+        _state.update { st ->
+            st.copy(
+                tabs = st.tabs.map {
+                    if (it.path == tab.path) {
+                        it.copy(text = formatted, cursorLine = cursorLine, cursorCol = cursorCol)
+                    } else {
+                        it
+                    }
+                },
+                suggestion = null,
+                completionItems = emptyList(),
+                completionPrefix = "",
+                completionLine = -1,
+                completionCol = -1,
+            )
+        }
+        saveCoordinator.schedule(tab.path, formatted.length)
+        clearCompilerDiagnostics(tab.path)
+        scheduleLint(tab.path, tab.kind, formatted)
+        refreshStructure(tab.path)
+        if (_state.value.markdownPreview?.path == tab.path) {
+            scheduleMarkdownPreviewRefresh(tab.path, formatted)
+        }
+        if (announce) showMessage("Formatted ${tab.name}")
+        return true
     }
 
     // --- Completion ---
@@ -1350,6 +1436,7 @@ class MainViewModel(
             list += CommandItem("goto_line", "Go to line\u2026", "Ctrl+G", { openGoToLine() })
             list += CommandItem("close_tab", "Close tab", "Ctrl+W", { closeActiveTab() })
             list += CommandItem("toggle_comment", "Toggle comment", "Ctrl+\u002f", { toggleComment() })
+            list += CommandItem("format_document", "Format document", "Shift+Alt+F", { formatDocument() })
             if (s.activePath?.let { MarkdownLinks.hasMarkdownExtension(it) } == true) {
                 list += CommandItem("preview_markdown", "Preview Markdown", "Split view on wide screens", { toggleMarkdownPreview() })
             }
@@ -3650,6 +3737,10 @@ class MainViewModel(
 
     fun setLargeText(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.setLargeText(enabled) }
+    }
+
+    fun setFormatOnSave(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setFormatOnSave(enabled) }
     }
 
     fun setOpenInBrowser(enabled: Boolean) {

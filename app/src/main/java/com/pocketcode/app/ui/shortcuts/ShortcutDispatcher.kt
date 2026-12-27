@@ -32,9 +32,10 @@ object ShortcutDispatcher {
      * be left to the focused view / system.
      *
      * - Only `ACTION_DOWN` is handled (never `ACTION_UP`).
-     * - Ctrl+S/P/F/G/W/B, Ctrl+/, Alt+Up/Down, Shift+Alt+Down do not auto-repeat.
-     *   Ctrl+Shift+P, Ctrl+Shift+F, Ctrl+Shift+H, Ctrl+P and Alt+Shift+Down are
-     *   likewise single-shot; only line moving (Alt+Up/Down) repeats while held.
+     * - Ctrl+S/P/F/G/W/B, Ctrl+/, Alt+Up/Down, Shift+Alt+Down and Shift+Alt+F do
+     *   not auto-repeat. Ctrl+Shift+P, Ctrl+Shift+F, Ctrl+Shift+H, Ctrl+P and
+     *   Alt+Shift+Down are likewise single-shot; only line moving (Alt+Up/Down)
+     *   repeats while held.
      * - Windows/Meta combinations are never intercepted.
      */
     fun match(keyCode: Int, metaState: Int, action: Int, repeatCount: Int): Combo? {
@@ -62,6 +63,11 @@ object ShortcutDispatcher {
 
         if (alt && !ctrl) {
             return when (keyCode) {
+                KeyEvent.KEYCODE_F -> if (shift && repeatCount == 0) {
+                    Combo(keyCode, ctrl = false, shift = true, alt = true)
+                } else {
+                    null
+                }
                 KeyEvent.KEYCODE_DPAD_UP -> if (!shift && repeatCount >= 0) {
                     Combo(keyCode, ctrl = false, shift = false, alt = true)
                 } else {
