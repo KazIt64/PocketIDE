@@ -133,25 +133,21 @@ jobs:
 
           ### What's New
 
-          #### Code Formatter
-          - Added a native, offline code formatter for 20 languages: JavaScript, TypeScript, JSX, TSX, HTML, XML, CSS, JSON, Markdown, Java, Kotlin, C, C++, C#, Rust, Go, PHP, SQL, YAML and Python
-          - Format the active file from the header menu, the command palette or with Shift+Alt+F
-          - Formatting is undoable and preserves strings, comments, template literals, raw markup content and indentation-sensitive syntax
-          - Malformed or ambiguous input is left untouched instead of being changed unsafely
-          - Added Settings → Editor → Format on save, which formats the active file when saving with Ctrl+S
+          #### Stable Release Signing
+          - Releases are now signed with a permanent PocketIDE release key so in-app updates can install directly over the current version
+          - Includes all features from v1.8.0: native code formatter, in-app update checks, embedded run engines, terminal and SQL workspace
 
-          #### Included from v1.7.0
-          - In-App Updates: daily and on-demand checks, update banner, APK verification and installer launch
-          - Fixed the false "File changed externally" prompt while autosaving
+          ### One-time reinstall for v1.7.0 and v1.8.0
 
-          ### Install
+          Earlier releases were signed with different temporary CI keys, so Android cannot install this release over them in place. Move to this release once:
 
           1. Download \`pocket-code-${TAG}.apk\` below.
           2. Open it on your Android device and allow installs from unknown sources if asked.
-          3. If Android reports a signature conflict while installing over v1.7.0 or earlier, uninstall the old copy first and reopen your project folder afterward. Project files stay on your device.
+          3. Uninstall the older PocketIDE copy once, then install this APK and reopen your project folder. Project files stay in device storage; app settings reset.
+          4. After installing this release, future PocketIDE updates will download and install automatically from inside the app.
 
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
-          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.7.0...${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.8.0...${TAG}
           EOF
           if [ "${SIGNING_ENABLED:-false}" != "true" ]; then
             printf '\n> **Signing note:** This build used the temporary debug signing fallback (certificate SHA-256 `%s`). Future updates signed with a different key will require a one-time manual reinstall.\n' "$SIGNING_SHA256" >> release-notes.md
