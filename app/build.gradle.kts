@@ -90,6 +90,8 @@ android {
             // proot and its loader must be extracted into the executable native library
             // directory so they can be launched as separate processes (extractNativeLibs).
             useLegacyPackaging = true
+            // libtermux.so is rebuilt with 16 KB page alignment for Android 15+ devices.
+            pickFirsts += listOf("lib/**/libtermux.so")
         }
     }
 

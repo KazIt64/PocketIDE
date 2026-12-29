@@ -82,6 +82,44 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --console=plain
 
+      - name: Verify native library page alignment
+        run: |
+          python3 - <<'PY'
+          import struct, sys, zipfile
+
+          apk = "app/build/outputs/apk/release/app-release.apk"
+          bad = []
+          abis = set()
+          with zipfile.ZipFile(apk) as z:
+              for name in z.namelist():
+                  if not name.endswith(".so"):
+                      continue
+                  if name.startswith("lib/"):
+                      abis.add(name.split("/")[1])
+                  data = z.read(name)
+                  if data[:4] != b"\x7fELF" or data[4] != 2:
+                      continue
+                  phoff = struct.unpack_from("<Q", data, 32)[0]
+                  phentsize, phnum = struct.unpack_from("<HH", data, 54)
+                  aligns = []
+                  for i in range(phnum):
+                      off = phoff + i * phentsize
+                      if struct.unpack_from("<I", data, off)[0] == 1:
+                          aligns.append(struct.unpack_from("<Q", data, off + 48)[0])
+                  if not aligns or min(aligns) < 0x4000:
+                      bad.append((name, [hex(a) for a in aligns]))
+          if not {"arm64-v8a", "x86_64"}.issubset(abis):
+              print(f"::error::APK is missing a supported ABI: found {sorted(abis)}")
+              sys.exit(1)
+          if bad:
+              for name, aligns in bad:
+                  print(f"::error::{name} is not 16 KB page aligned: {aligns}")
+              sys.exit(1)
+          print("Both supported ABIs present; all native libraries are 16 KB page aligned.")
+          PY
+          ZIPALIGN="$(ls -1 "$ANDROID_HOME"/build-tools/*/zipalign | sort -V | tail -n 1)"
+          "$ZIPALIGN" -c -P 16 4 app/build/outputs/apk/release/app-release.apk
+
       - name: Verify APK signing certificate
         id: verify
         env:
@@ -129,12 +167,23 @@ jobs:
           APK_MB="$(awk -v b="$BYTES" 'BEGIN { printf "%.1f", b / 1000000 }')"
           ls -lh "$APK"
           cat > release-notes.md <<EOF
-          **Pocket Code v${VERSION}** (versionCode ${CODE}) · Android 7.0+ · APK ${APK_MB} MB
+          **Pocket Code v${VERSION}** (versionCode ${CODE}) · Android 7.0+ (64-bit ARM64/x86_64) · APK ${APK_MB} MB
+
+          > Requires a 64-bit Android device (`arm64-v8a` or `x86_64`). The embedded Python runtime does not support 32-bit devices.
 
           ### What's New
 
+          #### Optional Linux runtime (Tier 3)
+          - Install Alpine Linux on demand, then add C/C++, Rust, Go or PHP toolchains
+          - Repair or remove the runtime at any time; built-in engines still work offline
+
+          #### Opt-in online fallback (Tier 4)
+          - Run unsupported languages on a Judge0-compatible HTTPS server after explicit consent
+          - Off by default; optional API key, TLS-only endpoint checks and no automatic uploads
+
           #### Stable Release Signing
           - Releases are now signed with a permanent PocketIDE release key so in-app updates can install directly over the current version
+          - All bundled native libraries are 16 KB page aligned for Android 15+ devices
           - Includes all features from v1.8.0: native code formatter, in-app update checks, embedded run engines, terminal and SQL workspace
 
           ### One-time reinstall for v1.7.0 and v1.8.0

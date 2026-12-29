@@ -14,13 +14,16 @@
  * reload saved values instead of reusing registers from the previous asm.
  *
  * Built freestanding (no libc dependency, raw syscalls) so one tiny .so works
- * with the guest's musl loader on both supported Android ABIs:
+ * with the guest's musl loader on both supported Android ABIs. Link with
+ * 16 KB max page size so Android 15+ devices with 16 KB memory pages accept it:
  *
  *   gcc -shared -fPIC -nostdlib -Os -fno-stack-protector -fno-builtin \
- *       -Wl,-z,noexecstack -Wl,-soname,libpocket_apk_compat.so \
+ *       -Wl,-z,noexecstack -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
+ *       -Wl,-soname,libpocket_apk_compat.so \
  *       -o libpocket_apk_compat.so apk_compat.c              # x86_64
  *   zig cc -target aarch64-linux-musl -shared -fPIC -nostdlib -Os \
  *       -fno-stack-protector -fno-builtin -Wl,-z,noexecstack \
+ *       -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
  *       -Wl,-soname,libpocket_apk_compat.so \
  *       -o libpocket_apk_compat.so apk_compat.c              # arm64-v8a
  */

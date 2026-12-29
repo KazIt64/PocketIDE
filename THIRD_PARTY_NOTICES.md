@@ -92,6 +92,10 @@ Jack Palevich.
 Project: https://github.com/termux/termux-app
 Dependencies: `com.github.termux.termux-app:terminal-emulator:v0.118.1` and
 `com.github.termux.termux-app:terminal-view:v0.118.1`.
+`app/src/main/jniLibs/{arm64-v8a,x86_64}/libtermux.so` is rebuilt from the
+v0.118.1 `terminal-emulator/src/main/jni/termux.c` source with NDK r28c
+(`-Os -shared -fPIC -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384`)
+so the library loads on Android 15+ 16 KB page-size devices.
 Licensed under the Apache License 2.0, included at the end of this file.
 
 ### proot (GPL-2.0)
