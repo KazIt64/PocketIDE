@@ -169,7 +169,7 @@ jobs:
           cat > release-notes.md <<EOF
           **Pocket Code v${VERSION}** (versionCode ${CODE}) · Android 7.0+ (64-bit ARM64/x86_64) · APK ${APK_MB} MB
 
-          > Requires a 64-bit Android device (`arm64-v8a` or `x86_64`). The embedded Python runtime does not support 32-bit devices.
+          > Requires a 64-bit Android device (\`arm64-v8a\` or \`x86_64\`). The embedded Python runtime does not support 32-bit devices.
 
           ### What's New
 
