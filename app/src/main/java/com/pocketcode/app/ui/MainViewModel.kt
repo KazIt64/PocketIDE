@@ -54,6 +54,7 @@ import com.pocketcode.app.data.workspace.ZipCodec
 import com.pocketcode.app.data.workspace.ZipImportPlanner
 import com.pocketcode.app.data.workspace.run.AnsiParser
 import com.pocketcode.app.data.workspace.run.EngineId
+import com.pocketcode.app.data.workspace.run.InlineStdinLogic
 import com.pocketcode.app.data.workspace.run.LanguageMapping
 import com.pocketcode.app.data.workspace.run.OnlineLogic
 import com.pocketcode.app.data.workspace.run.ProjectInfo
@@ -3268,8 +3269,17 @@ class MainViewModel(
         if (activeRunRaw.length > MAX_CONSOLE_RAW_CHARS) {
             activeRunRaw.delete(0, activeRunRaw.length - MAX_CONSOLE_RAW_CHARS)
         }
-        val parsed = AnsiParser.parse(activeRunRaw.toString(), MAX_CONSOLE_LINES)
-        _state.update { it.copy(runConsole = it.runConsole.copy(lines = parsed)) }
+        val raw = activeRunRaw.toString()
+        val parsed = AnsiParser.parse(raw, MAX_CONSOLE_LINES)
+        val endsWithNewline = raw.isEmpty() || raw.endsWith('\n')
+        _state.update {
+            it.copy(
+                runConsole = it.runConsole.copy(
+                    lines = parsed,
+                    endsWithNewline = endsWithNewline,
+                ),
+            )
+        }
     }
 
     private fun finishRunUi(
@@ -3308,7 +3318,7 @@ class MainViewModel(
         _state.update { st ->
             val c = st.runConsole
             if (c.running) {
-                st.copy(runConsole = c.copy(lines = emptyList()))
+                st.copy(runConsole = c.copy(lines = emptyList(), endsWithNewline = true))
             } else {
                 st.copy(runConsole = RunConsoleUi(wrap = c.wrap))
             }
@@ -3322,6 +3332,8 @@ class MainViewModel(
     fun stdinRun(text: String) {
         val session = activeRun ?: return
         if (!_state.value.runConsole.running) return
+        val echo = InlineStdinLogic.formatEcho(text)
+        if (echo.isNotEmpty()) appendRunText(echo)
         viewModelScope.launch {
             runCatching { session.writeStdin(text.toByteArray(Charsets.UTF_8)) }
         }

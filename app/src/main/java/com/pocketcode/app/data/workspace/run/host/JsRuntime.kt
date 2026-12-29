@@ -86,12 +86,15 @@ class JsRuntime : EngineRuntime {
             control.writeStderr(args.joinToString(" ") { stringify(cx, scope, it) } + "\n")
             Context.getUndefinedValue()
         })
-        ScriptableObject.putProperty(scope, "readline", function("readline") { _, _, _, _ ->
+        val readFn = function("readline") { cx, scope, _, args ->
+            if (args.isNotEmpty() && args[0] != null && args[0] !== Context.getUndefinedValue()) {
+                control.writeStdout(stringify(cx, scope, args[0]))
+            }
             control.readLine() ?: ""
-        })
-        ScriptableObject.putProperty(scope, "readLine", function("readLine") { _, _, _, _ ->
-            control.readLine() ?: ""
-        })
+        }
+        ScriptableObject.putProperty(scope, "readline", readFn)
+        ScriptableObject.putProperty(scope, "readLine", readFn)
+        ScriptableObject.putProperty(scope, "prompt", readFn)
         val exitFn = function("exit") { _, _, _, args ->
             val code = (args.firstOrNull() as? Number)?.toInt() ?: 0
             throw ExitScript(code)

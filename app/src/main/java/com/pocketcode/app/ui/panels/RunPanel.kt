@@ -2,6 +2,8 @@ package com.pocketcode.app.ui.panels
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +24,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -35,17 +40,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pocketcode.app.data.workspace.run.AnsiLine
+import com.pocketcode.app.data.workspace.run.InlineStdinLogic
 import com.pocketcode.app.data.workspace.run.OnlineLogic
 import com.pocketcode.app.ui.MainUiState
 import com.pocketcode.app.ui.MainViewModel
@@ -54,7 +67,6 @@ import com.pocketcode.app.ui.theme.LocalMonoFontFamily
 import com.pocketcode.app.ui.theme.LocalPocketColors
 import com.pocketcode.app.ui.theme.PocketButton
 import com.pocketcode.app.ui.theme.PocketIcons
-import com.pocketcode.app.ui.theme.PocketTextField
 import com.pocketcode.app.ui.theme.PocketToggleChip
 
 /**
@@ -71,11 +83,27 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
     val running = console.running
     val truncatedPath = console.sourcePath?.let { it.substringAfterLast('/') }
     var stdinText by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val lineCount = console.lines.size
+    val inlineInteractive = running && console.stdinEnabled
+    val inlineBesidePrompt = inlineInteractive &&
+        InlineStdinLogic.canTypeInlineBesidePrompt(console.lines, console.endsWithNewline, state.isWide)
+    val hasStartingItem = console.lines.isEmpty() && running
+    val totalConsoleItems = (if (hasStartingItem) 1 else 0) +
+        (if (inlineBesidePrompt) lineCount - 1 else lineCount) +
+        (if (inlineInteractive) 1 else 0)
 
-    LaunchedEffect(lineCount) {
-        if (lineCount > 0) runCatching { listState.scrollToItem(lineCount - 1) }
+    LaunchedEffect(running) {
+        if (!running) stdinText = ""
+    }
+
+    LaunchedEffect(inlineBesidePrompt, lineCount) {
+        if (inlineBesidePrompt) runCatching { focusRequester.requestFocus() }
+    }
+
+    LaunchedEffect(lineCount, totalConsoleItems) {
+        if (totalConsoleItems > 0) runCatching { listState.scrollToItem(totalConsoleItems - 1) }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -180,38 +208,31 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Text(
-                            text = "Python, JavaScript, Lua, SQLite and Java run fully on-device. C/C++, Rust, Go, PHP and Kotlin use the optional Alpine Linux runtime; online fallback is opt-in. Output appears here with ANSI colors; stdin works below while a run is active.",
-                            color = colors.dm,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-                console.lines.isEmpty() -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = colors.ac,
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "Starting ${console.engineName.ifEmpty { "engine" }}…",
+                            text = "Python, JavaScript, Lua, SQLite and Java run fully on-device. C/C++, Rust, Go, PHP and Kotlin use the optional Alpine Linux runtime; online fallback is opt-in. Output appears here with ANSI colors; tap directly in the output while running to type input inline.",
                             color = colors.dm,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 }
                 else -> {
+                    val staticLines = if (inlineBesidePrompt) console.lines.dropLast(1) else console.lines
+                    val tapModifier = if (inlineInteractive) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            runCatching { focusRequester.requestFocus() }
+                        }
+                    } else {
+                        Modifier
+                    }
                     Column(Modifier.fillMaxSize()) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "OUTPUT",
+                                text = if (inlineInteractive) "OUTPUT · tap to type" else "OUTPUT",
                                 color = colors.dm,
                                 style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.weight(1f),
@@ -233,11 +254,22 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
                         }
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().then(tapModifier),
                             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp),
                         ) {
+                            if (console.lines.isEmpty() && running) {
+                                item(key = "run-starting") {
+                                    Text(
+                                        text = "Running ${console.engineName.ifEmpty { "engine" }}…",
+                                        color = colors.dm,
+                                        fontFamily = LocalMonoFontFamily.current,
+                                        fontSize = 12.sp,
+                                        lineHeight = 12.sp * 1.35f,
+                                    )
+                                }
+                            }
                             itemsIndexed(
-                                items = console.lines,
+                                items = staticLines,
                                 key = { index, _ -> "run-line:$index" },
                             ) { _, line ->
                                 AnsiLineText(
@@ -245,6 +277,65 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
                                     baseColor = colors.fg,
                                     wrap = console.wrap,
                                 )
+                            }
+                            if (inlineInteractive) {
+                                item(key = "run-inline-stdin") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        if (inlineBesidePrompt) {
+                                            AnsiLineText(
+                                                line = console.lines.last(),
+                                                baseColor = colors.fg,
+                                                wrap = false,
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = stdinText,
+                                            onValueChange = { next ->
+                                                val split = InlineStdinLogic.splitInput(next)
+                                                for (committed in split.committedLines) {
+                                                    vm.stdinRun(committed + "\n")
+                                                }
+                                                stdinText = split.remainingDraft
+                                            },
+                                            singleLine = true,
+                                            textStyle = TextStyle(
+                                                color = colors.ac,
+                                                fontFamily = LocalMonoFontFamily.current,
+                                                fontSize = 12.sp,
+                                                lineHeight = 12.sp * 1.35f,
+                                            ),
+                                            cursorBrush = SolidColor(colors.ac),
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                            keyboardActions = KeyboardActions(
+                                                onSend = {
+                                                    vm.stdinRun(stdinText + "\n")
+                                                    stdinText = ""
+                                                },
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .focusRequester(focusRequester)
+                                                .semantics { contentDescription = "Inline terminal input" },
+                                            decorationBox = { inner ->
+                                                Box(contentAlignment = Alignment.CenterStart) {
+                                                    if (stdinText.isEmpty() && !inlineBesidePrompt) {
+                                                        Text(
+                                                            text = "Type input and press Enter…",
+                                                            color = colors.dm.copy(alpha = 0.65f),
+                                                            fontFamily = LocalMonoFontFamily.current,
+                                                            fontSize = 12.sp,
+                                                            lineHeight = 12.sp * 1.35f,
+                                                        )
+                                                    }
+                                                    inner()
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -286,32 +377,6 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
                 enabled = console.lines.isNotEmpty() || console.error != null || console.guidance != null,
                 height = 42.dp,
             )
-        }
-        if (running && console.stdinEnabled) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PocketTextField(
-                    value = stdinText,
-                    onValueChange = { stdinText = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = "stdin line…",
-                    onEnter = {
-                        vm.stdinRun(stdinText + "\n")
-                        stdinText = ""
-                    },
-                )
-                PocketButton(
-                    text = "Send",
-                    onClick = {
-                        vm.stdinRun(stdinText + "\n")
-                        stdinText = ""
-                    },
-                    height = 40.dp,
-                )
-            }
         }
         Row(
             modifier = Modifier

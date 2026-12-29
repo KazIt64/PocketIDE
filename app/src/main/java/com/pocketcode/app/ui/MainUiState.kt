@@ -152,6 +152,7 @@ data class RunConsoleUi(
     val guidanceCanOpenRuntimes: Boolean = false,
     val guidanceCanOpenMapping: Boolean = false,
     val stdinEnabled: Boolean = false,
+    val endsWithNewline: Boolean = true,
     val wrap: Boolean = true,
 )
 
