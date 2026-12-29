@@ -42,6 +42,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -150,6 +151,7 @@ fun PocketTextField(
     focusRequester: FocusRequester? = null,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = if (onEnter != null) ImeAction.Done else ImeAction.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
     val colors = LocalPocketColors.current
     val shape = RoundedCornerShape(10.dp)
@@ -165,6 +167,7 @@ fun PocketTextField(
         modifier = fieldModifier,
         singleLine = singleLine,
         textStyle = textStyle,
+        visualTransformation = visualTransformation,
         cursorBrush = SolidColor(colors.ac),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
         keyboardActions = KeyboardActions(

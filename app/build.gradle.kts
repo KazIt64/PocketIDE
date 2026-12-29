@@ -86,6 +86,11 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        jniLibs {
+            // proot and its loader must be extracted into the executable native library
+            // directory so they can be launched as separate processes (extractNativeLibs).
+            useLegacyPackaging = true
+        }
     }
 
     testOptions {

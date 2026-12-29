@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,10 +16,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,6 +46,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pocketcode.app.data.workspace.run.AnsiLine
+import com.pocketcode.app.data.workspace.run.OnlineLogic
 import com.pocketcode.app.ui.MainUiState
 import com.pocketcode.app.ui.MainViewModel
 import com.pocketcode.app.ui.theme.HorizontalDividerLine
@@ -158,7 +164,12 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
                 console.guidance != null -> RunGuidance(
                     message = console.guidance,
                     canEnableOnline = console.guidanceCanEnableOnline,
-                    onOpenSettings = { vm.openSettings() },
+                    canOpenRuntimes = console.guidanceCanOpenRuntimes,
+                    canOpenMapping = console.guidanceCanOpenMapping,
+                    onlineHost = OnlineLogic.hostOf(state.settings.onlineEndpoint),
+                    onOpenRuntimes = { vm.openRuntimes() },
+                    onEnableOnline = { vm.requestOnlineFallback(true) },
+                    onOpenMapping = { vm.openSettings() },
                     onDismiss = { vm.dismissRunGuidance() },
                 )
                 console.lines.isEmpty() && !running -> {
@@ -169,7 +180,7 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Text(
-                            text = "Python, JavaScript, Lua, SQLite and Java run fully on-device. Output appears here with ANSI colors; stdin works below while a run is active.",
+                            text = "Python, JavaScript, Lua, SQLite and Java run fully on-device. C/C++, Rust, Go, PHP and Kotlin use the optional Alpine Linux runtime; online fallback is opt-in. Output appears here with ANSI colors; stdin works below while a run is active.",
                             color = colors.dm,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -303,7 +314,10 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
             }
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -321,16 +335,25 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RunGuidance(
     message: String,
     canEnableOnline: Boolean,
-    onOpenSettings: () -> Unit,
+    canOpenRuntimes: Boolean,
+    canOpenMapping: Boolean,
+    onlineHost: String,
+    onOpenRuntimes: () -> Unit,
+    onEnableOnline: () -> Unit,
+    onOpenMapping: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalPocketColors.current
     Column(
-        modifier = Modifier.fillMaxWidth().padding(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
@@ -345,20 +368,42 @@ private fun RunGuidance(
             style = MaterialTheme.typography.bodyMedium,
         )
         if (canEnableOnline) {
+            val hostText = if (onlineHost.isNotBlank()) " to $onlineHost" else ""
             Text(
-                text = "Online fallback is opt-in and not part of this build yet; enabling it in Settings records consent for a future release.",
+                text = "Online fallback is off by default. Enabling it asks for consent to send source, language and arguments over HTTPS$hostText.",
                 color = colors.dm,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PocketButton(
-                text = "Open Settings",
-                onClick = onOpenSettings,
-                primary = true,
-                height = 42.dp,
-                leadingIcon = PocketIcons.Gear,
-            )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (canOpenRuntimes) {
+                PocketButton(
+                    text = "Open Runtimes",
+                    onClick = onOpenRuntimes,
+                    primary = true,
+                    height = 42.dp,
+                    leadingIcon = PocketIcons.Down,
+                )
+            }
+            if (canEnableOnline) {
+                PocketButton(
+                    text = "Enable online fallback",
+                    onClick = onEnableOnline,
+                    height = 42.dp,
+                    leadingIcon = PocketIcons.Play,
+                )
+            }
+            if (canOpenMapping) {
+                PocketButton(
+                    text = "Run mapping",
+                    onClick = onOpenMapping,
+                    height = 42.dp,
+                    leadingIcon = PocketIcons.Gear,
+                )
+            }
             PocketButton(
                 text = "Dismiss",
                 onClick = onDismiss,

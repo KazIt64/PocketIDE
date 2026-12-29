@@ -3,7 +3,9 @@ package com.pocketcode.app.data.workspace.run
 import android.content.Context
 import com.pocketcode.app.data.workspace.run.host.JavaEngine
 import com.pocketcode.app.data.workspace.run.host.JsEngine
+import com.pocketcode.app.data.workspace.run.host.LinuxEngine
 import com.pocketcode.app.data.workspace.run.host.LuaEngine
+import com.pocketcode.app.data.workspace.run.host.OnlineEngine
 import com.pocketcode.app.data.workspace.run.host.PythonEngine
 import com.pocketcode.app.data.workspace.run.host.SqlEngine
 import java.io.File
@@ -22,6 +24,8 @@ class RunCoordinator(private val appContext: Context) {
             LuaEngine(appContext),
             SqlEngine(appContext),
             JavaEngine(appContext),
+            LinuxEngine(appContext),
+            OnlineEngine(appContext),
         ),
     )
 

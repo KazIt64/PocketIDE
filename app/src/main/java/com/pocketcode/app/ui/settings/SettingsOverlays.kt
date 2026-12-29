@@ -418,7 +418,7 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    text = "Projects are mirrored into app-private storage so runtimes and preview can open real files. Edits sync back to your folder while the app is open. Nothing leaves your device.",
+                    text = "Projects are mirrored into app-private storage so runtimes and preview can open real files. Edits sync back to your folder while the app is open. Nothing leaves your device unless you enable online fallback below.",
                     color = colors.dm,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -440,11 +440,33 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
             }
 
             PocketSectionLabel("Run engines")
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PocketButton(
+                    text = "Runtimes…",
+                    onClick = { vm.openRuntimes() },
+                    leadingIcon = PocketIcons.Box,
+                    height = 44.dp,
+                )
+                Text(
+                    text = if (state.linuxRuntime.installed) {
+                        "Alpine Linux installed · online fallback off unless enabled below"
+                    } else {
+                        "Alpine Linux not installed · online fallback off unless enabled below"
+                    },
+                    color = colors.dm,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             PocketSwitchRow(
                 title = "Online fallback (opt-in)",
                 checked = s.onlineEnabled,
-                onCheckedChange = { vm.setOnlineFallback(it) },
-                subtitle = "Consent for the future online execution tier. No code leaves your device in this build.",
+                onCheckedChange = { vm.requestOnlineFallback(it) },
+                subtitle = "Off by default. Runs unsupported languages on a remote Judge0-compatible HTTPS server after you confirm consent; manage the endpoint and API key in Runtimes.",
             )
             val project = state.project
             if (project == null) {
@@ -455,7 +477,7 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             } else {
-                val available = vm.availableEngines
+                val available = vm.mappingEngines()
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -473,11 +495,14 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                 }
                 Spacer(Modifier.height(4.dp))
                 for (ext in LanguageMapping.selectableExtensions) {
+                    val options = available.filter { engine ->
+                        engine.id != EngineId.LINUX && engine.id != EngineId.ONLINE || ext in engine.extensions
+                    }
                     RunMappingRow(
                         ext = ext,
                         override = LanguageMapping.overrideFor(s.runMappingOverrides, project.projectId, ext),
                         defaultEngine = LanguageMapping.defaultEngineFor(ext),
-                        available = available,
+                        available = options,
                         onSelect = { engine -> vm.setRunMappingOverride(ext, engine?.key) },
                     )
                 }
@@ -502,7 +527,7 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    text = "Third-party: Chaquopy 17.2 / CPython 3.12, Mozilla Rhino 1.8 (MPL-2.0), LuaJ 3.0 (MIT), Eclipse ECJ 3.32 (EPL-2.0), R8/D8 8.7 (BSD-3-Clause), Termux terminal-emulator & terminal-view 0.118.1 (Apache-2.0).",
+                    text = "Third-party: Chaquopy 17.2 / CPython 3.12, Mozilla Rhino 1.8 (MPL-2.0), LuaJ 3.0 (MIT), Eclipse ECJ 3.32 (EPL-2.0), R8/D8 8.7 (BSD-3-Clause), Termux terminal-emulator & terminal-view 0.118.1 (Apache-2.0), proot (GPL-2.0), Alpine Linux minirootfs.",
                     color = colors.dm,
                     style = MaterialTheme.typography.bodySmall,
                 )

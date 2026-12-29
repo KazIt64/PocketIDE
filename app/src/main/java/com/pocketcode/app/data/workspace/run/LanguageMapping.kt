@@ -16,9 +16,11 @@ object LanguageMapping {
         "java" to EngineId.JAVA,
     )
 
-    /** Extensions shown in the mapping UI (defaults plus common text formats). */
+    /** Extensions shown in the mapping UI (defaults, Linux/online languages plus common text formats). */
     val selectableExtensions: List<String> = listOf(
-        "py", "js", "mjs", "lua", "sql", "java", "txt", "json", "xml", "yaml", "md",
+        "py", "js", "mjs", "lua", "sql", "java",
+        "c", "h", "cpp", "cc", "cxx", "hpp", "rs", "go", "php", "kt", "kts", "cs",
+        "txt", "json", "xml", "yaml", "md",
     )
 
     fun normalizeExt(pathOrExt: String): String {
@@ -94,6 +96,19 @@ data class SelectionContext(
     val onlineConsented: Boolean = false,
 ) {
     val onlineUsable: Boolean get() = onlineEnabled && onlineConsented
+
+    /** Available engines minus Linux/online when not usable or not mapped for this extension. */
+    val usableEngines: Set<EngineId>
+        get() {
+            val ext = LanguageMapping.normalizeExt(extension)
+            return availableEngines.filterTo(HashSet()) { id ->
+                when (id) {
+                    EngineId.LINUX -> linuxAvailable && ext in LinuxLogic.supportedExtensions
+                    EngineId.ONLINE -> onlineUsable && ext in OnlineLogic.supportedExtensions
+                    else -> true
+                }
+            }
+        }
 }
 
 /**
@@ -107,42 +122,48 @@ object EngineSelector {
         if (ext.isEmpty()) {
             return SelectionResult.Unmapped(ext, "This file has no extension, so it can't be run.")
         }
+        val usable = ctx.usableEngines
+        val onlineSupported = ext in OnlineLogic.supportedExtensions
 
         val override = LanguageMapping.overrideFor(ctx.overrides, ctx.projectId, ext)
-        if (override != null && override in ctx.availableEngines) {
+        if (override != null && override in usable) {
             return SelectionResult.Selected(override, SelectionSource.PROJECT_OVERRIDE)
         }
 
         val hint = ctx.templateHint
-        if (hint != null && hint in ctx.availableEngines) {
+        if (hint != null && hint in usable) {
             return SelectionResult.Selected(hint, SelectionSource.TEMPLATE_HINT)
         }
 
         val default = LanguageMapping.defaultEngineFor(ext)
-        if (default != null && default in ctx.availableEngines) {
+        if (default != null && default in usable) {
             return SelectionResult.Selected(default, SelectionSource.DEFAULT)
         }
 
-        val knownExtension = default != null
-        if (ctx.linuxAvailable && EngineId.LINUX in ctx.availableEngines) {
+        if (EngineId.LINUX in usable) {
             return SelectionResult.Selected(EngineId.LINUX, SelectionSource.FALLBACK_LINUX)
         }
-        if (ctx.onlineUsable && EngineId.ONLINE in ctx.availableEngines) {
+        if (EngineId.ONLINE in usable) {
             return SelectionResult.Selected(EngineId.ONLINE, SelectionSource.FALLBACK_ONLINE)
         }
 
-        if (knownExtension) {
+        if (default != null) {
             return SelectionResult.Unsupported(
                 extension = ext,
-                message = "The ${default!!.displayName} engine is not available in this build.",
-                canEnableOnline = !ctx.onlineEnabled,
+                message = "The ${default.displayName} engine is not available in this build.",
+                canEnableOnline = !ctx.onlineUsable && onlineSupported,
                 linuxAvailable = ctx.linuxAvailable,
             )
         }
+        val message = if (ext in LinuxLogic.supportedExtensions || onlineSupported) {
+            "No built-in engine can run .$ext files. Install the matching Linux runtime toolchain, enable online fallback, or change the run mapping."
+        } else {
+            "No built-in engine can run .$ext files. Install a Linux runtime or enable online fallback in Settings, or change the run mapping."
+        }
         return SelectionResult.Unsupported(
             extension = ext,
-            message = "No built-in engine can run .$ext files. Install a Linux runtime or enable online fallback in Settings, or change the run mapping.",
-            canEnableOnline = !ctx.onlineUsable,
+            message = message,
+            canEnableOnline = !ctx.onlineUsable && onlineSupported,
             linuxAvailable = ctx.linuxAvailable,
         )
     }

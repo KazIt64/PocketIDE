@@ -2,6 +2,7 @@ package com.pocketcode.app.ui
 
 import com.pocketcode.app.data.projects.OpenedProject
 import com.pocketcode.app.data.projects.ProjectFile
+import com.pocketcode.app.data.runtimes.LinuxRuntimeUiState
 import com.pocketcode.app.data.settings.AppSettings
 import com.pocketcode.app.data.update.UpdateUiState
 import com.pocketcode.app.data.workspace.CodeSymbol
@@ -145,6 +146,8 @@ data class RunConsoleUi(
     val error: String? = null,
     val guidance: String? = null,
     val guidanceCanEnableOnline: Boolean = false,
+    val guidanceCanOpenRuntimes: Boolean = false,
+    val guidanceCanOpenMapping: Boolean = false,
     val stdinEnabled: Boolean = false,
     val wrap: Boolean = true,
 )
@@ -194,6 +197,7 @@ sealed interface Overlay {
     data object Shortcuts : Overlay
     data object KeyBarSettings : Overlay
     data object Settings : Overlay
+    data object Runtimes : Overlay
     data object CssTools : Overlay
     data object SqlWorkspace : Overlay
     data class Input(
@@ -246,6 +250,8 @@ data class MainUiState(
     val completionPrefix: String = "",
     val completionLine: Int = 0,
     val completionCol: Int = 0,
+    val linuxRuntime: LinuxRuntimeUiState = LinuxRuntimeUiState(),
+    val onlineConsentPrompt: Boolean = false,
     val message: String? = null,
     val providerUnreachable: Boolean = false,
     val pendingPushes: Int = 0,

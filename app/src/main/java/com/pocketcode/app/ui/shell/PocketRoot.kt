@@ -72,6 +72,8 @@ import com.pocketcode.app.ui.search.GoToLineOverlay
 import com.pocketcode.app.ui.search.QuickOpenOverlay
 import com.pocketcode.app.ui.search.SearchEverywhereOverlay
 import com.pocketcode.app.ui.settings.KeyBarSettingsOverlay
+import com.pocketcode.app.ui.settings.OnlineConsentDialog
+import com.pocketcode.app.ui.settings.RuntimesOverlay
 import com.pocketcode.app.ui.settings.SettingsOverlay
 import com.pocketcode.app.ui.settings.ShortcutsOverlay
 import com.pocketcode.app.ui.tools.CssToolsOverlay
@@ -153,6 +155,7 @@ fun PocketRoot(vm: MainViewModel) {
     }
 
     val consumesBack = state.importConflict != null ||
+        state.onlineConsentPrompt ||
         state.overlay != null ||
         state.conflict != null ||
         state.markdownPreview != null ||
@@ -183,6 +186,7 @@ fun PocketRoot(vm: MainViewModel) {
                 MarkdownPreviewFullScreen(vm, state, preview, Modifier.fillMaxSize())
             }
             OverlayHost(vm, state)
+            if (state.onlineConsentPrompt) OnlineConsentDialog(vm, state)
             ConflictDialog(vm, state)
             ImportConflictDialog(vm, state)
             CompletionOverlay(vm, state)
@@ -482,6 +486,7 @@ private fun OverlayHost(vm: MainViewModel, state: MainUiState) {
         Overlay.Shortcuts -> ShortcutsOverlay(vm, state)
         Overlay.KeyBarSettings -> KeyBarSettingsOverlay(vm, state)
         Overlay.Settings -> SettingsOverlay(vm, state)
+        Overlay.Runtimes -> RuntimesOverlay(vm, state)
         Overlay.CssTools -> CssToolsOverlay(vm, state)
         Overlay.SqlWorkspace -> SqlWorkspaceScreen(vm, state)
         is Overlay.Input -> InputOverlay(vm, overlay)

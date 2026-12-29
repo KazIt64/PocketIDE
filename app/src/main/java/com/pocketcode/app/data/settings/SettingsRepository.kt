@@ -55,6 +55,7 @@ class SettingsRepository(private val context: Context) {
         val onlineEnabled = booleanPreferencesKey("online.enabled")
         val onlineProvider = stringPreferencesKey("online.provider")
         val onlineEndpoint = stringPreferencesKey("online.endpoint")
+        val onlineApiKey = stringPreferencesKey("online.apiKey")
         val onlineConsentVersion = intPreferencesKey("online.consentVersion")
         val runtimesInstalled = stringPreferencesKey("runtimes.installed")
         val sqlHistory = stringPreferencesKey("sql.history")
@@ -88,6 +89,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setPreviewDevicePreset(preset: String) = update { it.copy(previewDevicePreset = preset) }
     suspend fun setOnlineEnabled(enabled: Boolean) = update { it.copy(onlineEnabled = enabled) }
     suspend fun setOnlineConsent(version: Int) = update { it.copy(onlineConsentVersion = version.coerceAtLeast(0)) }
+    suspend fun setOnlineProvider(provider: String) =
+        update { it.copy(onlineProvider = provider.trim().ifBlank { SettingsDefaults.ONLINE_PROVIDER }) }
+    suspend fun setOnlineApiKey(key: String) = update { it.copy(onlineApiKey = key.trim()) }
 
     suspend fun setRunMappingOverride(projectId: String?, ext: String, engineKey: String?) =
         update { settings ->
@@ -186,6 +190,7 @@ class SettingsRepository(private val context: Context) {
             onlineEnabled = this[Keys.onlineEnabled] ?: defaults.onlineEnabled,
             onlineProvider = this[Keys.onlineProvider] ?: defaults.onlineProvider,
             onlineEndpoint = this[Keys.onlineEndpoint] ?: defaults.onlineEndpoint,
+            onlineApiKey = this[Keys.onlineApiKey] ?: defaults.onlineApiKey,
             onlineConsentVersion = this[Keys.onlineConsentVersion] ?: defaults.onlineConsentVersion,
             runtimesInstalled = decodeMap(this[Keys.runtimesInstalled]) ?: defaults.runtimesInstalled,
             sqlHistory = decodeList(this[Keys.sqlHistory]) ?: defaults.sqlHistory,
@@ -214,6 +219,7 @@ class SettingsRepository(private val context: Context) {
         this[Keys.onlineEnabled] = s.onlineEnabled
         this[Keys.onlineProvider] = s.onlineProvider
         this[Keys.onlineEndpoint] = s.onlineEndpoint
+        this[Keys.onlineApiKey] = s.onlineApiKey
         this[Keys.onlineConsentVersion] = s.onlineConsentVersion
         this[Keys.runtimesInstalled] = json.encodeToString(s.runtimesInstalled)
         this[Keys.sqlHistory] = json.encodeToString(s.sqlHistory)

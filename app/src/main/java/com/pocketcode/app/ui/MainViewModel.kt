@@ -28,6 +28,7 @@ import com.pocketcode.app.data.settings.KeyBarConfig
 import com.pocketcode.app.data.settings.KeyDef
 import com.pocketcode.app.data.settings.SettingsRepository
 import com.pocketcode.app.data.settings.ThemeMode
+import com.pocketcode.app.data.runtimes.LinuxEnvManager
 import com.pocketcode.app.data.update.AppUpdater
 import com.pocketcode.app.data.update.UpdatePhase
 import com.pocketcode.app.data.workspace.CodeSymbol
@@ -51,6 +52,7 @@ import com.pocketcode.app.data.workspace.ZipImportPlanner
 import com.pocketcode.app.data.workspace.run.AnsiParser
 import com.pocketcode.app.data.workspace.run.EngineId
 import com.pocketcode.app.data.workspace.run.LanguageMapping
+import com.pocketcode.app.data.workspace.run.OnlineLogic
 import com.pocketcode.app.data.workspace.run.ProjectInfo
 import com.pocketcode.app.data.workspace.run.RunCoordinator
 import com.pocketcode.app.data.workspace.run.RunEngine
@@ -102,6 +104,7 @@ class MainViewModel(
     private val syncer: WorkspaceSyncer,
     private val runCoordinator: RunCoordinator,
     val terminalEngine: TerminalEngine,
+    private val linuxEnvManager: LinuxEnvManager,
     private val updater: AppUpdater,
 ) : ViewModel() {
 
@@ -185,6 +188,11 @@ class MainViewModel(
         viewModelScope.launch {
             updater.state.collect { update ->
                 _state.update { it.copy(update = update) }
+            }
+        }
+        viewModelScope.launch {
+            linuxEnvManager.state.collect { runtime ->
+                _state.update { it.copy(linuxRuntime = runtime) }
             }
         }
         viewModelScope.launch {
@@ -393,6 +401,10 @@ class MainViewModel(
         if (s.conflict != null) {
             _state.update { it.copy(conflict = null) }
             conflictFingerprint = null
+            return true
+        }
+        if (s.onlineConsentPrompt) {
+            _state.update { it.copy(onlineConsentPrompt = false) }
             return true
         }
         if (s.overlay != null) {
@@ -2822,6 +2834,18 @@ class MainViewModel(
         _state.update { it.copy(overlay = Overlay.Settings) }
     }
 
+    fun openRuntimes() {
+        linuxEnvManager.refresh()
+        _state.update { it.copy(overlay = Overlay.Runtimes) }
+    }
+
+    fun installLinuxRuntime() = linuxEnvManager.installOrUpdate()
+    fun repairLinuxRuntime() = linuxEnvManager.repairRuntime()
+    fun cancelLinuxDownload() = linuxEnvManager.cancelDownload()
+    fun removeLinuxRuntime() = linuxEnvManager.removeRuntime()
+    fun installLinuxToolchain(id: String) = linuxEnvManager.installToolchain(id)
+    fun uninstallLinuxToolchain(id: String) = linuxEnvManager.uninstallToolchain(id)
+
     fun openShortcuts() {
         _state.update { it.copy(overlay = Overlay.Shortcuts) }
     }
@@ -2905,7 +2929,7 @@ class MainViewModel(
             extension = ext,
             project = currentProjectInfo(),
             overrides = s.settings.runMappingOverrides,
-            linuxAvailable = false,
+            linuxAvailable = linuxEnvManager.state.value.installed,
             onlineEnabled = s.settings.onlineEnabled,
             onlineConsented = s.settings.onlineConsentVersion >= ONLINE_CONSENT_VERSION,
         )
@@ -2918,6 +2942,20 @@ class MainViewModel(
     fun canRunFile(path: String): Boolean =
         selectedEngineFor(path)?.let { runCoordinator.engine(it) != null } == true
 
+    /** Engines the user can pick in the run-mapping menu (Linux/online only when usable). */
+    fun mappingEngines(): List<RunEngine> {
+        val s = _state.value.settings
+        val linuxReady = linuxEnvManager.state.value.installed
+        val onlineReady = s.onlineEnabled && s.onlineConsentVersion >= ONLINE_CONSENT_VERSION
+        return runCoordinator.engines.filter { engine ->
+            when (engine.id) {
+                EngineId.LINUX -> linuxReady
+                EngineId.ONLINE -> onlineReady
+                else -> true
+            }
+        }
+    }
+
     fun setRunMappingOverride(ext: String, engineKey: String?) {
         val projectId = _state.value.project?.projectId
         viewModelScope.launch { settingsRepo.setRunMappingOverride(projectId, ext, engineKey) }
@@ -2929,6 +2967,62 @@ class MainViewModel(
             settingsRepo.setOnlineEnabled(enabled)
             settingsRepo.setOnlineConsent(if (enabled) ONLINE_CONSENT_VERSION else 0)
         }
+    }
+
+    /** Toggle entry point: enabling without a current consent opens the consent sheet first. */
+    fun requestOnlineFallback(enabled: Boolean) {
+        if (!enabled) {
+            setOnlineFallback(false)
+            return
+        }
+        val s = _state.value.settings
+        if (s.onlineEnabled && s.onlineConsentVersion >= ONLINE_CONSENT_VERSION) return
+        if (s.onlineConsentVersion >= ONLINE_CONSENT_VERSION) {
+            setOnlineFallback(true)
+        } else {
+            _state.update { it.copy(onlineConsentPrompt = true) }
+        }
+    }
+
+    fun confirmOnlineFallbackConsent() {
+        _state.update { it.copy(onlineConsentPrompt = false) }
+        setOnlineFallback(true)
+    }
+
+    fun cancelOnlineFallbackConsent() {
+        _state.update { it.copy(onlineConsentPrompt = false) }
+    }
+
+    /** Validates, normalizes and stores the endpoint; changing the host revokes consent and the API key. */
+    fun setOnlineEndpoint(raw: String): String? {
+        val error = OnlineLogic.validateEndpoint(raw)
+        if (error != null) return error
+        val normalized = OnlineLogic.normalizeEndpoint(raw) ?: return "Enter a valid HTTPS URL."
+        viewModelScope.launch {
+            val current = _state.value.settings.onlineEndpoint
+            val hostChanged = OnlineLogic.authorityOf(current) != OnlineLogic.authorityOf(normalized)
+            settingsRepo.update { s ->
+                if (hostChanged) {
+                    s.copy(
+                        onlineEndpoint = normalized,
+                        onlineEnabled = false,
+                        onlineConsentVersion = 0,
+                        onlineApiKey = "",
+                    )
+                } else {
+                    s.copy(onlineEndpoint = normalized)
+                }
+            }
+            showMessage(
+                if (hostChanged) "Endpoint host changed. Online fallback was disabled; consent again for the new host."
+                else "Online endpoint saved.",
+            )
+        }
+        return null
+    }
+
+    fun setOnlineApiKey(key: String) {
+        viewModelScope.launch { settingsRepo.setOnlineApiKey(key) }
     }
 
     fun runRequested() {
@@ -2958,6 +3052,8 @@ class MainViewModel(
                             sourcePath = tab.path,
                             guidance = selection.message,
                             guidanceCanEnableOnline = selection.canEnableOnline,
+                            guidanceCanOpenRuntimes = true,
+                            guidanceCanOpenMapping = true,
                             wrap = it.runConsole.wrap,
                         ),
                     )
@@ -3002,6 +3098,18 @@ class MainViewModel(
             _state.update { it.copy(compilerProblems = emptyList()) }
             refreshEditorDiagnostics()
         }
+        val settings = _state.value.settings
+        val options = if (engineId == EngineId.ONLINE) {
+            mapOf(
+                "onlineEnabled" to settings.onlineEnabled.toString(),
+                "onlineConsentVersion" to settings.onlineConsentVersion.toString(),
+                "onlineEndpoint" to settings.onlineEndpoint,
+                "onlineApiKey" to settings.onlineApiKey,
+            )
+        } else {
+            emptyMap()
+        }
+        val stdinEnabled = engineId != EngineId.ONLINE
         activeRunRaw.setLength(0)
         activeRunEngine = engineId
         _state.update {
@@ -3012,7 +3120,7 @@ class MainViewModel(
                     engineName = engine.displayName,
                     sourcePath = tab.path,
                     wrap = it.runConsole.wrap,
-                    stdinEnabled = true,
+                    stdinEnabled = stdinEnabled,
                 ),
             )
         }
@@ -3025,7 +3133,8 @@ class MainViewModel(
                     engine = engine,
                     project = project,
                     file = file,
-                    stdinEnabled = true,
+                    options = options,
+                    stdinEnabled = stdinEnabled,
                 )
                 activeRun = session
                 session.events.collect { event -> onRunEvent(event) }
@@ -3147,7 +3256,14 @@ class MainViewModel(
 
     fun dismissRunGuidance() {
         _state.update {
-            it.copy(runConsole = it.runConsole.copy(guidance = null, guidanceCanEnableOnline = false))
+            it.copy(
+                runConsole = it.runConsole.copy(
+                    guidance = null,
+                    guidanceCanEnableOnline = false,
+                    guidanceCanOpenRuntimes = false,
+                    guidanceCanOpenMapping = false,
+                ),
+            )
         }
     }
 
@@ -4114,7 +4230,7 @@ class MainViewModel(
     companion object {
         const val POLL_INTERVAL_MS = 3000L
         /** Consent version required before any online fallback is allowed. */
-        const val ONLINE_CONSENT_VERSION = 1
+        const val ONLINE_CONSENT_VERSION = OnlineLogic.CONSENT_VERSION
         const val MAX_CONSOLE_RAW_CHARS = 400_000
         const val MAX_CONSOLE_LINES = 5000
         private val SQLITE_FILE_EXTS = setOf("db", "sqlite")
@@ -4134,6 +4250,7 @@ class MainViewModel(
                     container.workspaceSyncer,
                     container.runCoordinator,
                     container.terminalEngine,
+                    container.linuxEnvManager,
                     container.appUpdater,
                 )
             }

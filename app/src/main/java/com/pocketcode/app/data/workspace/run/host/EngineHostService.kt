@@ -187,3 +187,11 @@ class SqlHostService : EngineHostService() {
 class JavaHostService : EngineHostService() {
     override fun createRuntime(context: Context): EngineRuntime = JavaRuntime(context)
 }
+
+class LinuxHostService : EngineHostService() {
+    override fun createRuntime(context: Context): EngineRuntime = LinuxRuntime(context)
+}
+
+class OnlineHostService : EngineHostService() {
+    override fun createRuntime(context: Context): EngineRuntime = OnlineRuntime()
+}

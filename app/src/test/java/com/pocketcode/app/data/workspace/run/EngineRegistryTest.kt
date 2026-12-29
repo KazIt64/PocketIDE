@@ -2,6 +2,7 @@ package com.pocketcode.app.data.workspace.run
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -146,7 +147,7 @@ class EngineRegistryTest {
     @Test
     fun fallbackOrderIsLinuxThenOnline() {
         val base = SelectionContext(
-            extension = "rb",
+            extension = "c",
             availableEngines = setOf(EngineId.LINUX, EngineId.ONLINE),
             linuxAvailable = true,
             onlineEnabled = true,
@@ -165,7 +166,7 @@ class EngineRegistryTest {
     @Test
     fun onlineFallbackRequiresEnableAndConsent() {
         val base = SelectionContext(
-            extension = "rb",
+            extension = "c",
             availableEngines = setOf(EngineId.ONLINE),
         )
         val unconsented = EngineSelector.select(base.copy(onlineEnabled = true, onlineConsented = false))
@@ -180,6 +181,65 @@ class EngineRegistryTest {
             SelectionResult.Selected(EngineId.ONLINE, SelectionSource.FALLBACK_ONLINE),
             enabled,
         )
+    }
+
+    @Test
+    fun linuxAndOnlineAreNotUsableForUnsupportedExtensions() {
+        val result = EngineSelector.select(
+            SelectionContext(
+                extension = "rb",
+                availableEngines = allEngines,
+                linuxAvailable = true,
+                onlineEnabled = true,
+                onlineConsented = true,
+            ),
+        )
+        assertTrue(result is SelectionResult.Unsupported)
+        val unsupported = result as SelectionResult.Unsupported
+        assertFalse(unsupported.canEnableOnline)
+        assertTrue(unsupported.message.contains(".rb"))
+    }
+
+    @Test
+    fun overridesToUnavailableLinuxOrOnlineFallThrough() {
+        val base = SelectionContext(
+            extension = "py",
+            projectId = "p1",
+            availableEngines = allEngines,
+        )
+        val linuxOverride = LanguageMapping.withOverride(emptyMap(), "p1", "py", EngineId.LINUX)
+        assertEquals(
+            SelectionResult.Selected(EngineId.PYTHON, SelectionSource.DEFAULT),
+            EngineSelector.select(base.copy(overrides = linuxOverride, linuxAvailable = false)),
+        )
+        val onlineOverride = LanguageMapping.withOverride(emptyMap(), "p1", "py", EngineId.ONLINE)
+        assertEquals(
+            SelectionResult.Selected(EngineId.PYTHON, SelectionSource.DEFAULT),
+            EngineSelector.select(base.copy(overrides = onlineOverride, onlineEnabled = true, onlineConsented = false)),
+        )
+        assertEquals(
+            SelectionResult.Selected(EngineId.ONLINE, SelectionSource.PROJECT_OVERRIDE),
+            EngineSelector.select(base.copy(overrides = onlineOverride, onlineEnabled = true, onlineConsented = true)),
+        )
+    }
+
+    @Test
+    fun compiledLanguageWithoutLinuxFallsBackToOnlineOnlyWhenUsable() {
+        val ctx = SelectionContext(
+            extension = "c",
+            availableEngines = allEngines,
+            linuxAvailable = false,
+            onlineEnabled = true,
+            onlineConsented = true,
+        )
+        assertEquals(
+            SelectionResult.Selected(EngineId.ONLINE, SelectionSource.FALLBACK_ONLINE),
+            EngineSelector.select(ctx),
+        )
+        val gated = EngineSelector.select(ctx.copy(onlineEnabled = false))
+        assertTrue(gated is SelectionResult.Unsupported)
+        assertTrue((gated as SelectionResult.Unsupported).canEnableOnline)
+        assertTrue(gated.message.contains(".c"))
     }
 
     @Test

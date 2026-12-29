@@ -12,6 +12,8 @@ import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
 import com.pocketcode.app.data.workspace.run.EngineId
+import com.pocketcode.app.data.workspace.run.LinuxLogic
+import com.pocketcode.app.data.workspace.run.OnlineLogic
 import com.pocketcode.app.data.workspace.run.RunEngine
 import com.pocketcode.app.data.workspace.run.RunEvent
 import com.pocketcode.app.data.workspace.run.RunRequest
@@ -342,4 +344,12 @@ class SqlEngine(context: Context) : HostedEngine(
 
 class JavaEngine(context: Context) : HostedEngine(
     context, EngineId.JAVA, JavaHostService::class.java, setOf("java"),
+)
+
+class LinuxEngine(context: Context) : HostedEngine(
+    context, EngineId.LINUX, LinuxHostService::class.java, LinuxLogic.supportedExtensions,
+)
+
+class OnlineEngine(context: Context) : HostedEngine(
+    context, EngineId.ONLINE, OnlineHostService::class.java, OnlineLogic.supportedExtensions,
 )

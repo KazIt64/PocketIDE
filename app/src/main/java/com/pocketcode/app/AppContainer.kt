@@ -2,6 +2,7 @@ package com.pocketcode.app
 
 import android.content.Context
 import com.pocketcode.app.data.projects.ProjectRepository
+import com.pocketcode.app.data.runtimes.LinuxEnvManager
 import com.pocketcode.app.data.settings.SettingsRepository
 import com.pocketcode.app.data.update.AppUpdater
 import com.pocketcode.app.data.workspace.WorkspaceSyncer
@@ -15,5 +16,6 @@ class AppContainer(val appContext: Context) {
     val workspaceSyncer: WorkspaceSyncer by lazy { WorkspaceSyncer(projectRepository) }
     val runCoordinator: RunCoordinator by lazy { RunCoordinator(appContext) }
     val terminalEngine: TerminalEngine by lazy { TerminalEngine(appContext) }
+    val linuxEnvManager: LinuxEnvManager by lazy { LinuxEnvManager(appContext) }
     val appUpdater: AppUpdater by lazy { AppUpdater(appContext) }
 }

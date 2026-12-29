@@ -54,6 +54,7 @@ data class AppSettings(
     val onlineEnabled: Boolean = SettingsDefaults.ONLINE_ENABLED,
     val onlineProvider: String = SettingsDefaults.ONLINE_PROVIDER,
     val onlineEndpoint: String = SettingsDefaults.ONLINE_ENDPOINT,
+    val onlineApiKey: String = "",
     val onlineConsentVersion: Int = 0,
     val runtimesInstalled: Map<String, String> = emptyMap(),
     val sqlHistory: List<String> = emptyList(),
