@@ -98,6 +98,8 @@ class PreviewController(private val appContext: Context) {
     @Volatile private var spaFallback: Boolean = false
 
     private var reloadJob: Job? = null
+    private var pendingFullReloadPath: String? = null
+    private var pendingFullReloadReason: String? = null
     private val dirObservers = ArrayList<FileObserver>()
 
     fun startPreview(
@@ -217,10 +219,12 @@ class PreviewController(private val appContext: Context) {
     fun navigateTo(rawInput: String) {
         val st = _state.value
         if (!st.running || st.port <= 0) return
+        val lanHost = st.lanUrl?.substringAfter("://")?.substringBefore('/')?.substringBefore(':')
         val trimmed = rawInput.trim()
         val targetPath = when {
             trimmed.startsWith("http://localhost:${st.port}", ignoreCase = true) ||
-                trimmed.startsWith("http://127.0.0.1:${st.port}", ignoreCase = true) ->
+                trimmed.startsWith("http://127.0.0.1:${st.port}", ignoreCase = true) ||
+                (lanHost != null && trimmed.startsWith("http://$lanHost:${st.port}", ignoreCase = true)) ->
                 trimmed.substringAfter(":${st.port}").ifEmpty { "/" }
             trimmed.startsWith("http://", ignoreCase = true) ||
                 trimmed.startsWith("https://", ignoreCase = true) ||
@@ -287,14 +291,23 @@ class PreviewController(private val appContext: Context) {
         if (!_state.value.running) return
         val action = FileChangeClassifier.classify(relativePath, loadedStylesheets)
         if (action == ReloadAction.None) return
-        val delayMs = FileChangeClassifier.debounceMsFor(action)
+        if (action is ReloadAction.FullReload) {
+            pendingFullReloadPath = action.path
+            pendingFullReloadReason = action.reason
+        }
+        val effective = pendingFullReloadPath?.let { p ->
+            ReloadAction.FullReload(p, pendingFullReloadReason ?: "reload")
+        } ?: action
+        val delayMs = FileChangeClassifier.debounceMsFor(effective)
         reloadJob?.cancel()
         reloadJob = scope.launch {
             delay(delayMs)
             val srv = server ?: return@launch
-            when (action) {
-                is ReloadAction.CssHotSwap -> srv.broadcast(PreviewProtocol.encodeCss(action.path, action.href))
-                is ReloadAction.FullReload -> srv.broadcast(PreviewProtocol.encodeReload(action.path, action.reason))
+            pendingFullReloadPath = null
+            pendingFullReloadReason = null
+            when (effective) {
+                is ReloadAction.CssHotSwap -> srv.broadcast(PreviewProtocol.encodeCss(effective.path, effective.href))
+                is ReloadAction.FullReload -> srv.broadcast(PreviewProtocol.encodeReload(effective.path, effective.reason))
                 ReloadAction.None -> Unit
             }
         }
@@ -303,6 +316,8 @@ class PreviewController(private val appContext: Context) {
     fun stopPreview() {
         reloadJob?.cancel()
         reloadJob = null
+        pendingFullReloadPath = null
+        pendingFullReloadReason = null
         stopObservers()
         server?.stop()
         server = null
@@ -501,10 +516,7 @@ class PreviewController(private val appContext: Context) {
     }
 
     private fun stopForegroundNotification() {
-        val intent = Intent(appContext, PreviewService::class.java).apply {
-            action = PreviewService.ACTION_STOP
-        }
-        runCatching { appContext.startService(intent) }
+        runCatching { appContext.stopService(Intent(appContext, PreviewService::class.java)) }
     }
 
     companion object {

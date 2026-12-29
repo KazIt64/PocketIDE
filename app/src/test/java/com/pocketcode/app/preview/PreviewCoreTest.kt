@@ -39,7 +39,12 @@ class PreviewCoreTest {
     }
 
     @Test
-    fun clientScriptInjectorPlacesTagBeforeClosingBodyAndIsIdempotent() {
+    fun clientScriptInjectorPlacesTagInHeadOrBeforeClosingBodyAndIsIdempotent() {
+        val withHead = "<html><head><title>App</title><script src=\"app.js\"></script></head><body><h1>Hi</h1></body></html>"
+        val injectedHead = ClientScriptInjector.inject(withHead)
+        assertTrue(injectedHead.contains("<head>${ClientScriptInjector.SCRIPT_TAG}<title>"))
+        assertEquals(injectedHead, ClientScriptInjector.inject(injectedHead))
+
         val html = "<html><body><h1>Hi</h1></BODY></html>"
         val injected = ClientScriptInjector.inject(html)
         assertTrue(injected.contains("${ClientScriptInjector.SCRIPT_TAG}</BODY>"))

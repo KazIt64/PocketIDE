@@ -162,7 +162,17 @@ class PreviewRouter(
         val entry = fileSource.resolve(normalized)
         return when (entry) {
             is PreviewEntry.RegularFile -> serveFile(method, normalized, entry.bytes, isRaw, request)
-            is PreviewEntry.Directory -> serveDirectory(method, normalized, entry.children, isRaw, request)
+            is PreviewEntry.Directory -> {
+                if (normalized.isNotEmpty() && !rawPath.endsWith("/")) {
+                    val loc = "/$normalized/" + if (query.isNotEmpty()) "?$query" else ""
+                    val headers = LinkedHashMap<String, String>(baseHeaders())
+                    headers["Location"] = loc
+                    headers["Content-Length"] = "0"
+                    HttpResponse(301, "Moved Permanently", headers)
+                } else {
+                    serveDirectory(method, normalized, entry.children, isRaw, request)
+                }
+            }
             null -> {
                 val accept = request.header("Accept").orEmpty()
                 val hasExtension = MimeTypes.extensionOf(normalized).isNotEmpty()

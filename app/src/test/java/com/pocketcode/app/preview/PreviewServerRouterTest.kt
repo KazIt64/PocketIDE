@@ -99,8 +99,12 @@ class PreviewServerRouterTest {
     }
 
     @Test
-    fun escapesDirectoryListingAndSupportsSpaFallback() {
+    fun escapesDirectoryListingRedirectsMissingSlashAndSupportsSpaFallback() {
         val router = sampleRouter(spa = false)
+        val redirect = router.route(HttpRequest("GET", "/sub"))
+        assertEquals(301, redirect.statusCode)
+        assertEquals("/sub/", redirect.headers["Location"])
+
         val listing = router.route(HttpRequest("GET", "/sub/"))
         assertEquals(200, listing.statusCode)
         val html = listing.body.toString(Charsets.UTF_8)

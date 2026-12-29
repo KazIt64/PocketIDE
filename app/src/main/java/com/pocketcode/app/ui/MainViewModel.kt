@@ -1469,6 +1469,10 @@ class MainViewModel(
             list += CommandItem("find_files", "Find in files", "Search project contents", { openFindInFiles(false) })
             list += CommandItem("replace_files", "Replace in files", "Replace across project", { openFindInFiles(true) })
             list += CommandItem("quick_open", "Go to file\u2026", "Ctrl+P", { openQuickOpen() })
+            list += CommandItem("live_preview", "Live Preview (Run app)", "Local HTTP server with live reload", { runAppPreview() })
+            list += CommandItem("preview_browser", "Open preview in browser", "Start server and open in external browser", { openPreviewInBrowser() })
+            list += CommandItem("swing_designer", "Design UI (Swing)", "Visual Java Swing form designer", { openSwingDesigner() })
+            list += CommandItem("sql_workspace", "SQL workspace", "Schema tree, query editor and result grid", { openSqlWorkspace() })
             list += CommandItem("close_project", "Close project", "Return to welcome", { closeProject() })
         }
         if (hasTab) {
@@ -1482,8 +1486,12 @@ class MainViewModel(
             if (s.activePath?.let { MarkdownLinks.hasMarkdownExtension(it) } == true) {
                 list += CommandItem("preview_markdown", "Preview Markdown", "Split view on wide screens", { toggleMarkdownPreview() })
             }
+            if (s.activePath?.endsWith(".java", ignoreCase = true) == true) {
+                list += CommandItem("import_swing_java", "Import Swing (.java) → Designer", "Convert Swing Java file to .form.json", { importSwingJava() })
+            }
             list += CommandItem("share_file", "Share current file", "Send through another app", { shareCurrentFile() })
         }
+        list += CommandItem("runtimes", "Runtimes\u2026", "Offline Linux runtime and online runner", { openRuntimes() })
         list += CommandItem("theme", "Toggle theme", "Darcula / IntelliJ Light", { toggleTheme() })
         list += CommandItem("keybar", "Key bar settings\u2026", "Customize keys per language", { openKeyBarSettings() })
         list += CommandItem("shortcuts", "Keyboard shortcuts", "Hardware and key bar reference", { openShortcuts() })

@@ -241,7 +241,7 @@ object SwingConverter {
     }
 
     private fun extractActionListeners(text: String): Map<String, List<String>> {
-        val out = LinkedHashMap<String, List<String>>()
+        val out = LinkedHashMap<String, MutableList<String>>()
         for (m in listenerRegex.findAll(text)) {
             val varName = m.groupValues[1]
             val bodyStart = m.range.last
@@ -249,7 +249,7 @@ object SwingConverter {
             if (closeIdx <= bodyStart) continue
             val body = text.substring(bodyStart + 1, closeIdx)
             val statements = body.split(';').map { it.trim() }.filter { it.isNotEmpty() }
-            out[varName] = statements
+            out.getOrPut(varName) { ArrayList() }.addAll(statements)
         }
         return out
     }

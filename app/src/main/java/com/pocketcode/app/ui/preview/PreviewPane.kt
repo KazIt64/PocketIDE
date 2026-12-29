@@ -434,7 +434,7 @@ fun LivePreviewPane(
 @Composable
 private fun PreviewViewport(
     preview: PreviewState,
-    onWebViewReady: (WebView) -> Unit,
+    onWebViewReady: (WebView?) -> Unit,
     onNavState: (canGoBack: Boolean, canGoForward: Boolean, url: String?) -> Unit,
     onBlockedNavigation: (String) -> Unit,
 ) {
@@ -493,7 +493,7 @@ private fun PreviewViewport(
                             val port = uri.port
                             val allowed = scheme == "http" &&
                                 host in allowedHostsState[0] &&
-                                (port == allowedPortState[0] || port == -1)
+                                port == allowedPortState[0]
                             if (!allowed) {
                                 onBlockedNavigation(uri.toString())
                                 return true
@@ -529,6 +529,7 @@ private fun PreviewViewport(
                 }
             },
             onRelease = { webView ->
+                onWebViewReady(null)
                 runCatching {
                     webView.stopLoading()
                     webView.clearCache(true)

@@ -6,14 +6,21 @@ package com.pocketcode.app.preview
  */
 object ClientScriptInjector {
     const val SCRIPT_TAG = """<script src="/__preview/client.js"></script>"""
+    private val openHeadRegex = Regex("<head(?:\\s[^>]*)?>", RegexOption.IGNORE_CASE)
     private val closeBodyRegex = Regex("</body\\s*>", RegexOption.IGNORE_CASE)
 
     /**
-     * Injects [SCRIPT_TAG] right before the last `</body>` tag, or appends it at the end
-     * if no closing body tag exists. Skips if already injected.
+     * Injects [SCRIPT_TAG] right after the first `<head>` tag so console/error/fetch hooks
+     * attach before any user `<script>` executes. Falls back to right before the last `</body>`
+     * tag, or appends at the end for HTML fragments. Skips if already injected.
      */
     fun inject(html: String): String {
         if (html.contains("/__preview/client.js")) return html
+        val headMatch = openHeadRegex.find(html)
+        if (headMatch != null) {
+            val insertAt = headMatch.range.last + 1
+            return html.substring(0, insertAt) + SCRIPT_TAG + html.substring(insertAt)
+        }
         val matches = closeBodyRegex.findAll(html).toList()
         if (matches.isNotEmpty()) {
             val last = matches.last()
@@ -93,12 +100,13 @@ object ClientScriptInjector {
     if (ws && ws.readyState === 1) {
       try { ws.send(raw); return; } catch (e) {}
     }
-    if (queue.length < 100) queue.push(raw);
+    var beaconed = false;
     if (navigator.sendBeacon && payload.type && payload.type !== 'ready' && payload.type !== 'stylesheets') {
       try {
-        navigator.sendBeacon('/__preview/console', new Blob([raw], { type: 'application/json' }));
+        beaconed = navigator.sendBeacon('/__preview/console', new Blob([raw], { type: 'application/json' }));
       } catch (e) {}
     }
+    if (!beaconed && queue.length < 100) queue.push(raw);
   }
 
   function collectStylesheets() {
@@ -300,12 +308,18 @@ object ClientScriptInjector {
     };
   }
 
-  if (typeof MutationObserver !== 'undefined') {
-    var obs = new MutationObserver(function() {
-      send({ type: 'stylesheets', stylesheets: collectStylesheets(), ts: Date.now() });
-    });
-    if (document.head) obs.observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'rel'] });
+  function attachHeadObserver() {
+    if (typeof MutationObserver !== 'undefined' && document.head) {
+      var obs = new MutationObserver(function() {
+        send({ type: 'stylesheets', stylesheets: collectStylesheets(), ts: Date.now() });
+      });
+      obs.observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'rel'] });
+    }
   }
+  attachHeadObserver();
+  document.addEventListener('DOMContentLoaded', function() {
+    send({ type: 'stylesheets', stylesheets: collectStylesheets(), ts: Date.now() });
+  });
 
   connect();
 })();

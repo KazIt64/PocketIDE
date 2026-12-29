@@ -77,6 +77,20 @@ fun PocketWideRail(vm: MainViewModel, state: MainUiState) {
             }
             Spacer(Modifier.weight(1f))
             RailButton(
+                icon = PocketIcons.Eye,
+                label = "Live Preview",
+                selected = state.preview.running,
+                onClick = { vm.runAppPreview() },
+                isOverlayAction = true,
+            )
+            RailButton(
+                icon = PocketIcons.Layout,
+                label = "Design UI (Swing)",
+                selected = state.overlay is com.pocketcode.app.ui.Overlay.SwingDesigner,
+                onClick = { vm.openSwingDesigner() },
+                isOverlayAction = true,
+            )
+            RailButton(
                 icon = PocketIcons.Database,
                 label = "SQL workspace",
                 selected = state.overlay == com.pocketcode.app.ui.Overlay.SqlWorkspace,

@@ -28,6 +28,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -45,6 +48,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,12 +56,16 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -105,7 +113,7 @@ fun SwingDesignerScreen(
     val redoStack = remember(formPath) { mutableStateListOf<SwingForm>() }
     var selectedId by remember(formPath) { mutableStateOf<String?>(null) }
     var previewMode by remember(formPath) { mutableStateOf(false) }
-    var zoom by remember(formPath) { mutableFloatStateOf(1f) }
+    var zoom by remember(formPath) { mutableFloatStateOf(if (state.isWide) 1f else 0.75f) }
     var compactTab by remember(formPath) { mutableStateOf(CompactInspectorTab.PALETTE) }
     var dirty by remember(formPath) { mutableStateOf(false) }
 
@@ -567,6 +575,8 @@ private fun DesignerCanvasPane(
                         val comp = if (dragDraft?.id == rawComp.id) dragDraft!! else rawComp
                         val isSelected = comp.id == selectedId
                         val siblings = form.components.filter { it.id != comp.id }
+                        val latestComp by rememberUpdatedState(rawComp)
+                        val latestSiblings by rememberUpdatedState(siblings)
 
                         Box(
                             modifier = Modifier
@@ -578,15 +588,17 @@ private fun DesignerCanvasPane(
                                     color = if (isSelected) Color(0xFF3A6BFF) else Color.Black.copy(alpha = 0.15f),
                                 )
                                 .clickable(role = Role.Button) { onSelect(comp.id) }
-                                .pointerInput(comp.id, form.width, form.height, zoom, siblings) {
-                                    var accX = comp.x.toFloat()
-                                    var accY = comp.y.toFloat()
+                                .pointerInput(comp.id, form.width, form.height, zoom) {
+                                    var accX = 0f
+                                    var accY = 0f
+                                    var startComp = latestComp
                                     detectDragGestures(
                                         onDragStart = {
-                                            onSelect(comp.id)
-                                            accX = comp.x.toFloat()
-                                            accY = comp.y.toFloat()
-                                            dragDraft = comp
+                                            startComp = latestComp
+                                            onSelect(startComp.id)
+                                            accX = startComp.x.toFloat()
+                                            accY = startComp.y.toFloat()
+                                            dragDraft = startComp
                                         },
                                         onDrag = { change, amount ->
                                             change.consume()
@@ -595,14 +607,14 @@ private fun DesignerCanvasPane(
                                             val snapped = snapPosition(
                                                 rawX = accX.roundToInt(),
                                                 rawY = accY.roundToInt(),
-                                                w = comp.w,
-                                                h = comp.h,
+                                                w = startComp.w,
+                                                h = startComp.h,
                                                 formW = form.width,
                                                 formH = form.height,
-                                                siblings = siblings,
+                                                siblings = latestSiblings,
                                             )
                                             guides = snapped.second
-                                            dragDraft = comp.copy(x = snapped.first.first, y = snapped.first.second)
+                                            dragDraft = startComp.copy(x = snapped.first.first, y = snapped.first.second)
                                         },
                                         onDragEnd = {
                                             dragDraft?.let(onMoveResize)
@@ -626,21 +638,23 @@ private fun DesignerCanvasPane(
                                         .size(18.dp)
                                         .background(Color(0xFF3A6BFF), RoundedCornerShape(topStart = 4.dp))
                                         .pointerInput(comp.id, form.width, form.height, zoom) {
-                                            var accW = comp.w.toFloat()
-                                            var accH = comp.h.toFloat()
+                                            var accW = 0f
+                                            var accH = 0f
+                                            var startComp = latestComp
                                             detectDragGestures(
                                                 onDragStart = {
-                                                    accW = comp.w.toFloat()
-                                                    accH = comp.h.toFloat()
-                                                    dragDraft = comp
+                                                    startComp = latestComp
+                                                    accW = startComp.w.toFloat()
+                                                    accH = startComp.h.toFloat()
+                                                    dragDraft = startComp
                                                 },
                                                 onDrag = { change, amount ->
                                                     change.consume()
                                                     accW += amount.x / (zoom * density)
                                                     accH += amount.y / (zoom * density)
-                                                    val nw = snapGrid(accW.roundToInt()).coerceIn(24, (form.width - comp.x).coerceAtLeast(24))
-                                                    val nh = snapGrid(accH.roundToInt()).coerceIn(18, (form.height - comp.y).coerceAtLeast(18))
-                                                    dragDraft = comp.copy(w = nw, h = nh)
+                                                    val nw = snapGrid(accW.roundToInt()).coerceIn(24, (form.width - startComp.x).coerceAtLeast(24))
+                                                    val nh = snapGrid(accH.roundToInt()).coerceIn(18, (form.height - startComp.y).coerceAtLeast(18))
+                                                    dragDraft = startComp.copy(w = nw, h = nh)
                                                 },
                                                 onDragEnd = {
                                                     dragDraft?.let(onMoveResize)
@@ -706,11 +720,29 @@ private fun SwingComponentVisual(
         SwingComponentType.JTextField, SwingComponentType.JPasswordField -> {
             val isPwd = comp.type == SwingComponentType.JPasswordField
             if (interactive && comp.editable && comp.enabled) {
-                PocketTextField(
+                BasicTextField(
                     value = textValue,
                     onValueChange = onTextChange,
-                    modifier = Modifier.fillMaxSize(),
-                    visualTransformation = if (isPwd) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+                    singleLine = true,
+                    textStyle = TextStyle(color = fg, fontSize = fontSp, fontWeight = weight),
+                    cursorBrush = SolidColor(fg),
+                    visualTransformation = if (isPwd) PasswordVisualTransformation() else VisualTransformation.None,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onTriggerAction() }),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(customBg ?: Color.White)
+                        .border(1.dp, Color(0xFF9EA4B0)),
+                    decorationBox = { inner ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            inner()
+                        }
+                    },
                 )
             } else {
                 Box(
@@ -729,11 +761,25 @@ private fun SwingComponentVisual(
 
         SwingComponentType.JTextArea -> {
             if (interactive && comp.editable && comp.enabled) {
-                PocketTextField(
+                BasicTextField(
                     value = textValue,
                     onValueChange = onTextChange,
                     singleLine = false,
-                    modifier = Modifier.fillMaxSize(),
+                    textStyle = TextStyle(color = fg, fontSize = fontSp, fontWeight = weight),
+                    cursorBrush = SolidColor(fg),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(customBg ?: Color.White)
+                        .border(1.dp, Color(0xFF9EA4B0)),
+                    decorationBox = { inner ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(6.dp),
+                        ) {
+                            inner()
+                        }
+                    },
                 )
             } else {
                 Box(
@@ -1011,15 +1057,15 @@ private fun InspectorPane(
             LabeledField("Text", selected.text) { onUpdateComponent(selected.copy(text = it)) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LabeledIntField("X", selected.x, Modifier.weight(1f)) { onUpdateComponent(selected.copy(x = it)) }
-            LabeledIntField("Y", selected.y, Modifier.weight(1f)) { onUpdateComponent(selected.copy(y = it)) }
+            LabeledIntField("X", selected.x, Modifier.weight(1f), fieldKey = "${selected.id}:x") { onUpdateComponent(selected.copy(x = it)) }
+            LabeledIntField("Y", selected.y, Modifier.weight(1f), fieldKey = "${selected.id}:y") { onUpdateComponent(selected.copy(y = it)) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LabeledIntField("W", selected.w, Modifier.weight(1f)) { onUpdateComponent(selected.copy(w = it)) }
-            LabeledIntField("H", selected.h, Modifier.weight(1f)) { onUpdateComponent(selected.copy(h = it)) }
+            LabeledIntField("W", selected.w, Modifier.weight(1f), fieldKey = "${selected.id}:w") { onUpdateComponent(selected.copy(w = it)) }
+            LabeledIntField("H", selected.h, Modifier.weight(1f), fieldKey = "${selected.id}:h") { onUpdateComponent(selected.copy(h = it)) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LabeledIntField("Font size", selected.fontSize, Modifier.weight(1f)) { onUpdateComponent(selected.copy(fontSize = it)) }
+            LabeledIntField("Font size", selected.fontSize, Modifier.weight(1f), fieldKey = "${selected.id}:fs") { onUpdateComponent(selected.copy(fontSize = it)) }
             LabeledField("Text color", selected.foreground, Modifier.weight(1f), placeholder = "#1F2328") {
                 onUpdateComponent(selected.copy(foreground = it))
             }
@@ -1213,10 +1259,11 @@ private fun LabeledIntField(
     label: String,
     value: Int,
     modifier: Modifier = Modifier,
+    fieldKey: Any = label,
     onValueChange: (Int) -> Unit,
 ) {
     val colors = LocalPocketColors.current
-    var text by remember(value) { mutableStateOf(value.toString()) }
+    var text by remember(fieldKey, value) { mutableStateOf(value.toString()) }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(label, color = colors.dm, fontSize = 11.sp)
         PocketTextField(
