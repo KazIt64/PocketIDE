@@ -16,18 +16,6 @@
 
 ---
 
-## Screenshots
-
-<div align="center">
-
-| Inline Terminal Input | Live Preview & Console | Java Swing Designer | Offline & Linux Runtimes |
-| :---: | :---: | :---: | :---: |
-| <img src="assets/screenshots/inline-terminal.png" alt="Inline Terminal Input" width="210" /> | <img src="assets/screenshots/live-preview.png" alt="Live Preview and DevTools Console" width="210" /> | <img src="assets/screenshots/swing-designer.png" alt="Visual Java Swing GUI Designer" width="210" /> | <img src="assets/screenshots/runtimes.png" alt="Offline and Optional Alpine Linux Runtimes" width="210" /> |
-
-</div>
-
----
-
 ## Why PocketIDE?
 
 PocketIDE turns your Android device into a real, fast, desktop-grade pocket IDE. Write code with syntax highlighting, run real compilers and interpreters offline, type directly into an interactive console, preview websites with live reload, and visually build Java Swing desktop apps — all in one lightweight native app.
