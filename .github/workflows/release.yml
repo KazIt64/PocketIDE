@@ -130,7 +130,7 @@ jobs:
           APKSIGNER="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
           CERTS="$("$APKSIGNER" verify --print-certs "$APK")"
           echo "$CERTS"
-          FINGERPRINT="$(printf '%s\n' "$CERTS" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr -d ':' | tr 'A-F' 'a-f')"
+          FINGERPRINT="$(awk '/Signer.*certificate SHA-256 digest:/ { gsub(/:/, "", $NF); print tolower($NF); exit }' <<< "$CERTS")"
           if [ -z "$FINGERPRINT" ]; then
             echo "::error::Could not read the APK signing certificate."
             exit 1
