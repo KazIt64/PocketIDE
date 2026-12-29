@@ -93,6 +93,8 @@ object PocketIcons {
     )
     val ChevronDown = strokeIcon("ChevronDown", "M6 9l6 6 6-6")
     val ChevronUp = strokeIcon("ChevronUp", "M6 15l6-6 6 6")
+    val Back = strokeIcon("Back", "M15 6l-6 6 6 6")
+    val Forward = strokeIcon("Forward", "M9 6l6 6-6 6")
     val Warning = strokeIcon("Warning", "M12 2 2 22h20z", "M12 9v6m0 4h.01")
     val Check = strokeIcon("Check", "M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z")
     val FolderOpen = strokeIcon(

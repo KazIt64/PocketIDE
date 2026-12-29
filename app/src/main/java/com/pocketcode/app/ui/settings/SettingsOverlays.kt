@@ -375,12 +375,6 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                 onCheckedChange = { vm.setFormatOnSave(it) },
                 subtitle = "Format the active file when saving with Ctrl+S",
             )
-            PocketSwitchRow(
-                title = "Open HTML in browser",
-                checked = s.openInBrowser,
-                onCheckedChange = { vm.setOpenInBrowser(it) },
-                subtitle = "Open HTML files in your external browser",
-            )
 
             PocketSectionLabel("Files")
             PocketSwitchRow(
@@ -440,6 +434,26 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                     }
                 }
             }
+
+            PocketSectionLabel("Live Preview")
+            SettingsChipRow(
+                label = "Preview server port",
+                values = listOf(8080, 3000, 5173, 8000),
+                selected = s.previewPort,
+                onSelect = { vm.setPreviewPort(it) },
+            )
+            PocketSwitchRow(
+                title = "SPA fallback",
+                checked = s.previewSpaFallback,
+                onCheckedChange = { vm.setPreviewSpaFallback(it) },
+                subtitle = "Route unknown paths without a file extension to index.html (useful for React, Vue, or client-side routers)",
+            )
+            PocketSwitchRow(
+                title = "Open HTML in external browser",
+                checked = s.openInBrowser,
+                onCheckedChange = { vm.setOpenInBrowser(it) },
+                subtitle = "Launch Live Preview in Chrome or your default browser instead of the built-in preview",
+            )
 
             PocketSectionLabel("Runners & languages")
             val installedLangs = state.linuxRuntime.toolchains

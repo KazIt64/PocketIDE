@@ -1,11 +1,13 @@
 package com.pocketcode.app
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.pocketcode.app.preview.PreviewService
 import com.pocketcode.app.ui.MainViewModel
 import com.pocketcode.app.ui.shortcuts.ShortcutDispatcher
 import com.pocketcode.app.ui.shell.PocketRoot
@@ -19,7 +21,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        handlePreviewIntent(intent)
         setContent { PocketRoot(viewModel) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePreviewIntent(intent)
+    }
+
+    private fun handlePreviewIntent(intent: Intent?) {
+        if (intent?.action == PreviewService.ACTION_OPEN_PREVIEW) {
+            viewModel.showPreviewUi()
+        }
     }
 
     override fun onStart() {

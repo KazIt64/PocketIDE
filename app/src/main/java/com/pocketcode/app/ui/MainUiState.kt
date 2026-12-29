@@ -17,6 +17,7 @@ import com.pocketcode.app.data.workspace.run.completion.CompletionItem
 import com.pocketcode.app.data.workspace.terminal.TerminalEngine
 import com.pocketcode.app.editor.Languages
 import com.pocketcode.app.editor.TextSearch
+import com.pocketcode.app.preview.PreviewState
 
 /** An open editor tab. Text/savedText live in the ViewModel so rotation is lossless. */
 data class EditorTab(
@@ -232,6 +233,7 @@ data class MainUiState(
     val clipboard: FileClipboard? = null,
     val importConflict: ImportConflictUi? = null,
     val markdownPreview: MarkdownPreviewUi? = null,
+    val preview: PreviewState = PreviewState(),
     /** Lint diagnostics for the active file; each entry carries its [path]. */
     val problems: List<LintDiagnostic> = emptyList(),
     val lintPath: String? = null,

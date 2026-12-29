@@ -68,6 +68,7 @@ import com.pocketcode.app.ui.files.FileTreePanel
 import com.pocketcode.app.ui.panels.CompletionOverlay
 import com.pocketcode.app.ui.panels.PanelBody
 import com.pocketcode.app.ui.panels.SqlWorkspaceScreen
+import com.pocketcode.app.ui.preview.LivePreviewFullScreen
 import com.pocketcode.app.ui.search.GoToLineOverlay
 import com.pocketcode.app.ui.search.QuickOpenOverlay
 import com.pocketcode.app.ui.search.SearchEverywhereOverlay
@@ -158,6 +159,7 @@ fun PocketRoot(vm: MainViewModel) {
         state.onlineConsentPrompt ||
         state.overlay != null ||
         state.conflict != null ||
+        state.preview.visible ||
         state.markdownPreview != null ||
         state.selectedPaths.isNotEmpty() ||
         state.find.visible ||
@@ -180,6 +182,9 @@ fun PocketRoot(vm: MainViewModel) {
                 WideShell(vm, state, imeVisible)
             } else {
                 CompactShell(vm, state, imeVisible)
+            }
+            if (state.preview.visible && (state.preview.fullScreen || !state.isWide)) {
+                LivePreviewFullScreen(vm, state, Modifier.fillMaxSize())
             }
             val preview = state.markdownPreview
             if (preview != null && (preview.fullScreen || !state.isWide)) {
@@ -245,6 +250,7 @@ private fun CompactShell(vm: MainViewModel, state: MainUiState, imeVisible: Bool
                 state.overlay == null &&
                 state.conflict == null &&
                 state.importConflict == null &&
+                !state.preview.visible &&
                 state.markdownPreview == null,
             scrimColor = Color.Black.copy(alpha = 0.42f),
             drawerContent = {

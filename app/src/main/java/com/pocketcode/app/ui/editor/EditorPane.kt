@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.pocketcode.app.ui.MainUiState
 import com.pocketcode.app.ui.MainViewModel
+import com.pocketcode.app.ui.preview.LivePreviewPane
 import com.pocketcode.app.ui.theme.HorizontalDividerLine
 import com.pocketcode.app.ui.theme.LocalMonoFontFamily
 import com.pocketcode.app.ui.theme.LocalPocketColors
@@ -54,12 +55,31 @@ fun EditorPane(
     val colors = LocalPocketColors.current
     val tab = state.activeTab
     val preview = state.markdownPreview
+    val liveSplit = state.preview.visible && state.isWide && !state.preview.fullScreen
     Box(modifier = modifier.fillMaxSize().background(colors.edbg)) {
         if (tab == null) {
-            if (preview != null && state.isWide && !preview.fullScreen) {
+            if (liveSplit) {
+                LivePreviewPane(vm = vm, state = state, isSplit = true, modifier = Modifier.fillMaxSize())
+            } else if (preview != null && state.isWide && !preview.fullScreen) {
                 MarkdownPreviewPane(vm, state, preview, Modifier.fillMaxSize())
             } else {
                 EditorEmptyState(vm, state)
+            }
+        } else if (liveSplit) {
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    if (state.find.visible) {
+                        FindInFileBar(vm, state)
+                    }
+                    SoraEditorHost(vm, Modifier.weight(1f).fillMaxWidth())
+                }
+                Box(Modifier.width(1.dp).fillMaxHeight().background(colors.ln))
+                LivePreviewPane(
+                    vm = vm,
+                    state = state,
+                    isSplit = true,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
             }
         } else if (preview != null && state.isWide && !preview.fullScreen) {
             Row(Modifier.fillMaxSize()) {

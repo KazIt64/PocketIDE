@@ -8,6 +8,7 @@ import com.pocketcode.app.data.update.AppUpdater
 import com.pocketcode.app.data.workspace.WorkspaceSyncer
 import com.pocketcode.app.data.workspace.run.RunCoordinator
 import com.pocketcode.app.data.workspace.terminal.TerminalEngine
+import com.pocketcode.app.preview.PreviewController
 
 /** Manual dependency container (see docs/NATIVE_MIGRATION.md §3.5). */
 class AppContainer(val appContext: Context) {
@@ -18,4 +19,5 @@ class AppContainer(val appContext: Context) {
     val terminalEngine: TerminalEngine by lazy { TerminalEngine(appContext) }
     val linuxEnvManager: LinuxEnvManager by lazy { LinuxEnvManager(appContext) }
     val appUpdater: AppUpdater by lazy { AppUpdater(appContext) }
+    val previewController: PreviewController by lazy { PreviewController(appContext) }
 }

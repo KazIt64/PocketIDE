@@ -75,8 +75,12 @@ import com.pocketcode.app.editor.InlineSuggestions.Suggestion
 import com.pocketcode.app.editor.Languages
 import com.pocketcode.app.editor.PocketColorScheme
 import com.pocketcode.app.editor.TextSearch
+import com.pocketcode.app.preview.MimeTypes
+import com.pocketcode.app.preview.PreviewController
+import com.pocketcode.app.preview.PreviewDevicePreset
 import com.pocketcode.app.ui.editor.EditorController
 import com.pocketcode.app.ui.panels.toWideTool
+import com.pocketcode.app.ui.preview.openExternalBrowser
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
@@ -106,6 +110,7 @@ class MainViewModel(
     val terminalEngine: TerminalEngine,
     private val linuxEnvManager: LinuxEnvManager,
     private val updater: AppUpdater,
+    private val previewController: PreviewController,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(MainUiState())
@@ -196,6 +201,11 @@ class MainViewModel(
             }
         }
         viewModelScope.launch {
+            previewController.state.collect { preview ->
+                _state.update { it.copy(preview = preview) }
+            }
+        }
+        viewModelScope.launch {
             settingsRepo.settings.collect { settings ->
                 val previous = lastAppliedSettings
                 _state.update { it.copy(settings = settings, settingsLoaded = true) }
@@ -212,6 +222,7 @@ class MainViewModel(
                     refreshOpenMarkdownPreview(settings.theme == ThemeMode.DARCULA)
                 }
                 lastAppliedSettings = settings
+                previewController.setSpaFallback(settings.previewSpaFallback)
                 terminalEngine.setTextSizeSp(settings.fontSize)
                 if (editorChanged) applySettingsToActiveController()
             }
@@ -269,6 +280,7 @@ class MainViewModel(
             refreshStructure(path)
             scheduleCompletion(path, text)
             if (_state.value.markdownPreview?.path == path) scheduleMarkdownPreviewRefresh(path, text)
+            previewController.onFileChanged(path)
             if (fromUser && !suppressSuggestion) {
                 scheduleSuggestion()
             } else {
@@ -409,6 +421,18 @@ class MainViewModel(
         }
         if (s.overlay != null) {
             _state.update { it.copy(overlay = null) }
+            return true
+        }
+        if (s.preview.viewSourcePath != null) {
+            previewController.closeViewSource()
+            return true
+        }
+        if (s.preview.lanShareDialogOpen) {
+            previewController.closeLanShareDialog()
+            return true
+        }
+        if (s.preview.visible) {
+            previewController.hideUiKeepServer()
             return true
         }
         if (s.markdownPreview != null) {
@@ -606,6 +630,7 @@ class MainViewModel(
                 pendingPushes = syncer.pendingPushCount(),
             )
         }
+        previewController.onFileChanged(path)
     }
 
     private suspend fun flushDirty() {
@@ -3036,6 +3061,14 @@ class MainViewModel(
             showMessage("This file is read-only.")
             return
         }
+        if (MimeTypes.isHtml(tab.path)) {
+            openLivePreview(entryPath = tab.path, openExternal = s.settings.openInBrowser)
+            return
+        }
+        if (MarkdownLinks.hasMarkdownExtension(tab.path)) {
+            openMarkdownPreview(tab.path)
+            return
+        }
         when (val selection = selectEngine(tab.path)) {
             is SelectionResult.Selected -> {
                 if (_state.value.runConsole.running) {
@@ -3676,6 +3709,7 @@ class MainViewModel(
     }
 
     private fun resetRuntimeForProjectSwitch() {
+        previewController.stopPreview()
         activeRunJob?.cancel()
         activeRunJob = null
         val run = activeRun
@@ -4252,8 +4286,128 @@ class MainViewModel(
                     container.terminalEngine,
                     container.linuxEnvManager,
                     container.appUpdater,
+                    container.previewController,
                 )
             }
         }
+    }
+
+    // --- Live Preview (Phase 4) ---
+
+    fun runAppPreview() {
+        val project = _state.value.project
+        if (project == null) {
+            showMessage("Open a project folder first.")
+            return
+        }
+        val files = _state.value.files
+        val active = _state.value.activePath
+        val entry = when {
+            files.any { it.path.equals("index.html", ignoreCase = true) } ->
+                files.first { it.path.equals("index.html", ignoreCase = true) }.path
+            active != null && MimeTypes.isHtml(active) -> active
+            else -> files.firstOrNull { MimeTypes.isHtml(it.path) }?.path ?: ""
+        }
+        openLivePreview(entryPath = entry, openExternal = _state.value.settings.openInBrowser)
+    }
+
+    fun runCurrentFilePreview() {
+        val path = _state.value.activePath
+        if (path == null) {
+            runAppPreview()
+            return
+        }
+        openLivePreview(entryPath = path, openExternal = false)
+    }
+
+    fun openPreviewInBrowser() {
+        val active = _state.value.activePath
+        val entry = if (active != null && MimeTypes.isHtml(active)) active else null
+        if (entry != null) {
+            openLivePreview(entryPath = entry, openExternal = true)
+        } else {
+            val files = _state.value.files
+            val idx = files.firstOrNull { it.path.equals("index.html", ignoreCase = true) }?.path
+                ?: files.firstOrNull { MimeTypes.isHtml(it.path) }?.path
+                ?: ""
+            openLivePreview(entryPath = idx, openExternal = true)
+        }
+    }
+
+    private fun openLivePreview(entryPath: String, openExternal: Boolean) {
+        val project = _state.value.project
+        if (project == null) {
+            showMessage("Open a project folder first.")
+            return
+        }
+        val settings = _state.value.settings
+        val preset = PreviewDevicePreset.byId(settings.previewDevicePreset)
+        if (!openExternal) {
+            _state.update { it.copy(markdownPreview = null, activePanel = null) }
+        }
+        val url = previewController.startPreview(
+            projectId = project.projectId,
+            projectName = project.name,
+            rootDir = File(project.mirrorDir),
+            entryPath = entryPath,
+            preferredPort = settings.previewPort,
+            spaFallback = settings.previewSpaFallback,
+            devicePreset = preset,
+            openBuffers = ::currentOpenBuffersSnapshot,
+            showUi = !openExternal,
+        )
+        if (url != null && openExternal) {
+            openExternalBrowser(appContext, url)
+            showMessage("Preview server running at $url")
+        }
+    }
+
+    private fun currentOpenBuffersSnapshot(): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        val activePath = controller?.currentPath
+        val liveText = controller?.editor?.text?.toString()
+        for (tab in _state.value.tabs) {
+            out[tab.path] = if (tab.path == activePath && liveText != null) liveText else tab.text
+        }
+        return out
+    }
+
+    fun hidePreviewUi() = previewController.hideUiKeepServer()
+    fun showPreviewUi() = previewController.showUiIfRunning()
+    fun stopPreview() = previewController.stopPreview()
+    fun reloadPreview() = previewController.requestReload()
+    fun hardRefreshPreview() = previewController.requestHardRefresh()
+    fun navigatePreview(raw: String) = previewController.navigateTo(raw)
+    fun onPreviewBrowserNavigated(url: String) = previewController.updateCurrentUrlFromBrowser(url)
+    fun togglePreviewConsole() = previewController.toggleConsole()
+    fun clearPreviewConsole() = previewController.clearConsole()
+    fun evalPreviewJs(code: String) = previewController.evalJs(code)
+    fun togglePreviewRotate() = previewController.toggleRotate()
+    fun togglePreviewFullScreen() = previewController.toggleFullScreen()
+    fun openLanShareDialog() = previewController.openLanShareDialog()
+    fun closeLanShareDialog() = previewController.closeLanShareDialog()
+    fun setPreviewWifiShare(enabled: Boolean) = previewController.setWifiShareEnabled(enabled)
+    fun openPreviewViewSource() = previewController.openViewSource()
+    fun closePreviewViewSource() = previewController.closeViewSource()
+    fun clearPreviewError() = previewController.clearError()
+    fun showPreviewError(msg: String) = showMessage(msg)
+
+    fun setPreviewDevicePreset(preset: PreviewDevicePreset) {
+        previewController.setDevicePreset(preset)
+        viewModelScope.launch { settingsRepo.setPreviewDevicePreset(preset.id) }
+    }
+
+    fun setPreviewPort(port: Int) {
+        viewModelScope.launch { settingsRepo.setPreviewPort(port.coerceIn(1024, 65535)) }
+    }
+
+    fun setPreviewSpaFallback(enabled: Boolean) {
+        previewController.setSpaFallback(enabled)
+        viewModelScope.launch { settingsRepo.setPreviewSpaFallback(enabled) }
+    }
+
+    fun jumpToPreviewSource(path: String, line: Int) {
+        if (!_state.value.isWide) previewController.hideUiKeepServer()
+        openFileAt(path, line.coerceAtLeast(1), 1)
     }
 }

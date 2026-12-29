@@ -235,6 +235,13 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                 )
             }
             PocketIconButton(
+                icon = PocketIcons.Eye,
+                contentDescription = if (state.preview.running) "Live Preview (running)" else "Live Preview",
+                onClick = { vm.runAppPreview() },
+                active = state.preview.running,
+                size = 44.dp,
+            )
+            PocketIconButton(
                 icon = PocketIcons.Search,
                 contentDescription = "Find in file",
                 onClick = { if (hasTab) vm.openFindInFile(false) },
@@ -296,6 +303,30 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                             text = if (state.markdownPreview?.path == tab?.path) "Close Markdown preview" else "Preview Markdown",
                             onClick = { close(); vm.toggleMarkdownPreview() },
                             icon = PocketIcons.Eye,
+                        )
+                    }
+                    PocketMenuItem(
+                        text = if (state.preview.running) "Open Live Preview" else "Live Preview (Run app)",
+                        onClick = { close(); vm.runAppPreview() },
+                        icon = PocketIcons.Eye,
+                    )
+                    if (hasTab && tab != null && (tab.path.endsWith(".html", true) || tab.path.endsWith(".htm", true))) {
+                        PocketMenuItem(
+                            text = "Preview current file",
+                            onClick = { close(); vm.runCurrentFilePreview() },
+                            icon = PocketIcons.Play,
+                        )
+                    }
+                    PocketMenuItem(
+                        text = "Open preview in browser",
+                        onClick = { close(); vm.openPreviewInBrowser() },
+                        icon = PocketIcons.Export,
+                    )
+                    if (state.preview.running) {
+                        PocketMenuItem(
+                            text = "Stop preview server",
+                            onClick = { close(); vm.stopPreview() },
+                            icon = PocketIcons.Stop,
                         )
                     }
                     PocketMenuItem("Find in file", { close(); vm.openFindInFile(false) }, icon = PocketIcons.Search, subtitle = "Ctrl+F", enabled = hasTab)
