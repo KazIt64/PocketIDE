@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="app/src/main/res/drawable-nodpi/ic_pocket_logo.png" alt="PocketIDE Logo" width="120" />
+
 # PocketIDE
 
 **Code, run, preview, and design apps right on your Android phone or tablet — offline.**
@@ -9,6 +11,18 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
 *Native Kotlin + Jetpack Compose IDE · Offline Python, Java, JS, Lua & SQL · Optional Alpine Linux · Live Web Server · Java Swing GUI Designer*
+
+</div>
+
+---
+
+## Screenshots
+
+<div align="center">
+
+| Inline Terminal Input | Live Preview & Console | Java Swing Designer | Offline & Linux Runtimes |
+| :---: | :---: | :---: | :---: |
+| <img src="assets/screenshots/inline-terminal.png" alt="Inline Terminal Input" width="210" /> | <img src="assets/screenshots/live-preview.png" alt="Live Preview and DevTools Console" width="210" /> | <img src="assets/screenshots/swing-designer.png" alt="Visual Java Swing GUI Designer" width="210" /> | <img src="assets/screenshots/runtimes.png" alt="Offline and Optional Alpine Linux Runtimes" width="210" /> |
 
 </div>
 
