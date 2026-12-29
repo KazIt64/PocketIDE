@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -439,7 +441,21 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                 }
             }
 
-            PocketSectionLabel("Run engines")
+            PocketSectionLabel("Runners & languages")
+            val installedLangs = state.linuxRuntime.toolchains
+                .filter { it.installed && it.toolchain.installable }
+                .map { it.toolchain.name }
+            val onlineText = if (s.onlineEnabled) "Online on" else "Online off"
+            val runtimeSummary = when {
+                state.linuxRuntime.installed && installedLangs.isNotEmpty() ->
+                    "Linux ready (${installedLangs.joinToString(", ")}) · $onlineText"
+                state.linuxRuntime.installed ->
+                    "Linux ready (add languages inside) · $onlineText"
+                s.onlineEnabled ->
+                    "Built-in languages ready · Online on"
+                else ->
+                    "Built-in languages ready · Tap to add C/C++, Rust, Go, PHP"
+            }
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -452,59 +468,85 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                     height = 44.dp,
                 )
                 Text(
-                    text = if (state.linuxRuntime.installed) {
-                        "Alpine Linux installed · online fallback off unless enabled below"
-                    } else {
-                        "Alpine Linux not installed · online fallback off unless enabled below"
-                    },
+                    text = runtimeSummary,
                     color = colors.dm,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f),
                 )
             }
             PocketSwitchRow(
-                title = "Online fallback (opt-in)",
+                title = "Run extra languages online",
                 checked = s.onlineEnabled,
                 onCheckedChange = { vm.requestOnlineFallback(it) },
-                subtitle = "Off by default. Runs unsupported languages on a remote Judge0-compatible HTTPS server after you confirm consent; manage the endpoint and API key in Runtimes.",
+                subtitle = "Off by default. Sends only the file you run over HTTPS after you confirm; change server settings in Runtimes.",
             )
             val project = state.project
             if (project == null) {
                 Text(
-                    text = "Open a project to configure its per-extension run mapping.",
+                    text = "Open a project to customize which runner handles each file type.",
                     color = colors.dm,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             } else {
-                val available = vm.mappingEngines()
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                var mappingExpanded by remember(project.projectId) { mutableStateOf(false) }
+                val activeOverrides = LanguageMapping.selectableExtensions.count { ext ->
+                    LanguageMapping.overrideFor(s.runMappingOverrides, project.projectId, ext) != null
+                }
+                val overrideSummary = when (activeOverrides) {
+                    0 -> "All file types on Auto"
+                    1 -> "1 custom override for ${project.name}"
+                    else -> "$activeOverrides custom overrides for ${project.name}"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .clickable(role = Role.Button) { mappingExpanded = !mappingExpanded }
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Run mapping for ${project.name}",
-                        color = colors.fg,
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        text = "Choose which engine runs each file extension in this project. Auto uses the template hint (e.g. Maven/Gradle → Java), then the default mapping. Unmapped types show guidance instead of running.",
-                        color = colors.dm,
-                        style = MaterialTheme.typography.bodySmall,
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Advanced: per-file overrides",
+                            color = colors.fg,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = overrideSummary,
+                            color = colors.dm,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (mappingExpanded) PocketIcons.ChevronUp else PocketIcons.ChevronDown,
+                        contentDescription = if (mappingExpanded) "Hide per-file overrides" else "Show per-file overrides",
+                        tint = colors.dm,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
-                Spacer(Modifier.height(4.dp))
-                for (ext in LanguageMapping.selectableExtensions) {
-                    val options = available.filter { engine ->
-                        engine.id != EngineId.LINUX && engine.id != EngineId.ONLINE || ext in engine.extensions
-                    }
-                    RunMappingRow(
-                        ext = ext,
-                        override = LanguageMapping.overrideFor(s.runMappingOverrides, project.projectId, ext),
-                        defaultEngine = LanguageMapping.defaultEngineFor(ext),
-                        available = options,
-                        onSelect = { engine -> vm.setRunMappingOverride(ext, engine?.key) },
+                if (mappingExpanded) {
+                    val available = vm.mappingEngines()
+                    Text(
+                        text = "Choose which engine runs each file extension in ${project.name}. Auto picks the best available runner automatically.",
+                        color = colors.dm,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                     )
+                    Spacer(Modifier.height(4.dp))
+                    for (ext in LanguageMapping.selectableExtensions) {
+                        val options = available.filter { engine ->
+                            engine.id != EngineId.LINUX && engine.id != EngineId.ONLINE || ext in engine.extensions
+                        }
+                        RunMappingRow(
+                            ext = ext,
+                            override = LanguageMapping.overrideFor(s.runMappingOverrides, project.projectId, ext),
+                            defaultEngine = LanguageMapping.defaultEngineFor(ext),
+                            available = options,
+                            onSelect = { engine -> vm.setRunMappingOverride(ext, engine?.key) },
+                        )
+                    }
                 }
             }
 

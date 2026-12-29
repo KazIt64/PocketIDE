@@ -357,7 +357,7 @@ private fun RunGuidance(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = "Can't run this file yet",
+            text = "Set up a runner for this file",
             color = colors.fg,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Medium,
@@ -370,7 +370,7 @@ private fun RunGuidance(
         if (canEnableOnline) {
             val hostText = if (onlineHost.isNotBlank()) " to $onlineHost" else ""
             Text(
-                text = "Online fallback is off by default. Enabling it asks for consent to send source, language and arguments over HTTPS$hostText.",
+                text = "Want to run it without downloading Linux? The online runner is off by default and will ask your permission before sending code over HTTPS$hostText.",
                 color = colors.dm,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -381,7 +381,7 @@ private fun RunGuidance(
         ) {
             if (canOpenRuntimes) {
                 PocketButton(
-                    text = "Open Runtimes",
+                    text = "Install in Runtimes",
                     onClick = onOpenRuntimes,
                     primary = true,
                     height = 42.dp,
@@ -390,7 +390,7 @@ private fun RunGuidance(
             }
             if (canEnableOnline) {
                 PocketButton(
-                    text = "Enable online fallback",
+                    text = "Run online instead",
                     onClick = onEnableOnline,
                     height = 42.dp,
                     leadingIcon = PocketIcons.Play,
@@ -398,7 +398,7 @@ private fun RunGuidance(
             }
             if (canOpenMapping) {
                 PocketButton(
-                    text = "Run mapping",
+                    text = "Change runner",
                     onClick = onOpenMapping,
                     height = 42.dp,
                     leadingIcon = PocketIcons.Gear,

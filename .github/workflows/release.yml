@@ -173,30 +173,24 @@ jobs:
 
           ### What's New
 
-          #### Optional Linux runtime (Tier 3)
-          - Install Alpine Linux on demand, then add C/C++, Rust, Go or PHP toolchains
-          - Repair or remove the runtime at any time; built-in engines still work offline
+          #### Friendlier Runtimes, Settings & Run Guidance
+          - Redesigned **Runtimes** screen with clear offline language badges, a guided 2-step Linux setup, and disk-space hints per language (C/C++, Rust, Go, PHP)
+          - Cleaner **Run online** section with a plain-English consent dialog and collapsible **Advanced server settings**
+          - Live runner status in **Settings** and collapsible per-file engine overrides to keep settings uncluttered
+          - Clearer **Run panel** guidance with one-tap **Install in Runtimes** and **Run online instead** actions
 
-          #### Opt-in online fallback (Tier 4)
-          - Run unsupported languages on a Judge0-compatible HTTPS server after explicit consent
-          - Off by default; optional API key, TLS-only endpoint checks and no automatic uploads
+          #### Included from v1.8.1
+          - Optional Alpine Linux runtime (C/C++, Rust, Go, PHP) and opt-in HTTPS Judge0 online runner
+          - Permanent PocketIDE release signing (users on v1.8.1+ can update directly inside the app)
+          - 16 KB page-aligned native libraries for Android 15+ devices
 
-          #### Stable Release Signing
-          - Releases are now signed with a permanent PocketIDE release key so in-app updates can install directly over the current version
-          - All bundled native libraries are 16 KB page aligned for Android 15+ devices
-          - Includes all features from v1.8.0: native code formatter, in-app update checks, embedded run engines, terminal and SQL workspace
+          ### Updating from older versions
 
-          ### One-time reinstall for v1.7.0 and v1.8.0
-
-          Earlier releases were signed with different temporary CI keys, so Android cannot install this release over them in place. Move to this release once:
-
-          1. Download \`pocket-code-${TAG}.apk\` below.
-          2. Open it on your Android device and allow installs from unknown sources if asked.
-          3. Uninstall the older PocketIDE copy once, then install this APK and reopen your project folder. Project files stay in device storage; app settings reset.
-          4. After installing this release, future PocketIDE updates will download and install automatically from inside the app.
+          - **Already on v1.8.1:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over v1.8.1.
+          - **On v1.7.0 or v1.8.0:** Those earlier builds used temporary CI keys, so uninstall the older copy once before installing \`pocket-code-${TAG}.apk\`. Project files stay safe in device storage.
 
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
-          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.8.0...${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.8.1...${TAG}
           EOF
           if [ "${SIGNING_ENABLED:-false}" != "true" ]; then
             printf '\n> **Signing note:** This build used the temporary debug signing fallback (certificate SHA-256 `%s`). Future updates signed with a different key will require a one-time manual reinstall.\n' "$SIGNING_SHA256" >> release-notes.md

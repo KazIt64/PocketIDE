@@ -29,7 +29,7 @@ object LinuxToolchains {
     val cCpp = LinuxToolchain(
         id = "c_cpp",
         name = "C / C++",
-        description = "gcc, g++ and make (Alpine build-base)",
+        description = "Run .c and .cpp files (gcc, g++, make) · needs ~300 MB",
         packages = listOf("build-base"),
         checkAnyOf = listOf("usr/bin/gcc"),
         requiredFreeBytes = 300L * 1024L * 1024L,
@@ -38,7 +38,7 @@ object LinuxToolchains {
     val rust = LinuxToolchain(
         id = "rust",
         name = "Rust",
-        description = "rustc and Cargo (Alpine rust)",
+        description = "Run .rs files (rustc & Cargo) · needs ~1 GB",
         packages = listOf("rust"),
         checkAnyOf = listOf("usr/bin/rustc"),
         requiredFreeBytes = 1024L * 1024L * 1024L,
@@ -47,7 +47,7 @@ object LinuxToolchains {
     val go = LinuxToolchain(
         id = "go",
         name = "Go",
-        description = "Go compiler and toolchain (Alpine go)",
+        description = "Run .go files (Go compiler) · needs ~600 MB",
         packages = listOf("go"),
         checkAnyOf = listOf("usr/bin/go"),
         requiredFreeBytes = 600L * 1024L * 1024L,
@@ -56,7 +56,7 @@ object LinuxToolchains {
     val php = LinuxToolchain(
         id = "php",
         name = "PHP",
-        description = "PHP 8.3 CLI (Alpine php83)",
+        description = "Run .php files (PHP 8.3) · needs ~100 MB",
         packages = listOf("php83"),
         checkAnyOf = listOf("usr/bin/php", "usr/bin/php83"),
         requiredFreeBytes = 100L * 1024L * 1024L,
@@ -65,14 +65,14 @@ object LinuxToolchains {
     val kotlin = LinuxToolchain(
         id = "kotlin",
         name = "Kotlin",
-        description = "Kotlin compiler (kotlinc + Java)",
+        description = "Run .kt and .kts files (online runner or manual setup)",
         packages = emptyList(),
         checkAnyOf = listOf("opt/kotlinc/bin/kotlinc"),
         checkAllOf = listOf("usr/bin/java", "usr/bin/javac"),
         requiredFreeBytes = 0L,
         installable = false,
-        installHint = "Alpine's package repositories don't include the Kotlin compiler. " +
-            "Install a JDK plus kotlinc under /opt/kotlinc inside the runtime, or use online fallback.",
+        installHint = "Kotlin isn't available as a one-tap Alpine package. " +
+            "Enable online fallback below to run Kotlin, or install a JDK plus kotlinc under /opt/kotlinc manually.",
     )
 
     val installable: List<LinuxToolchain> = listOf(cCpp, rust, go, php)
