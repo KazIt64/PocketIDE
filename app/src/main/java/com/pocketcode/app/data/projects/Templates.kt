@@ -1,5 +1,8 @@
 package com.pocketcode.app.data.projects
 
+import com.pocketcode.app.designer.SwingFormModel
+import com.pocketcode.app.designer.SwingJavaGenerator
+
 /** A single file contributed by a project template. */
 data class TemplateFile(val path: String, val content: String)
 
@@ -318,38 +321,17 @@ class MainTest {
 """,
     )
 
-    // The Swing template delegates form generation to the (legacy) swing.js
-    // module, which is not part of the native codebase. We ship a minimal
-    // placeholder form + Main.java so the template is selectable; a real form
-    // designer arrives with the Swing designer (Phase 3+).
-    private val SWING_FILES = mapOf(
-        "Main.form.json" to """{
-  "form": {
-    "type": "javax.swing.JFrame",
-    "name": "Main",
-    "components": []
-  }
-}
-""",
-        "Main.java" to """import javax.swing.*;
-
-public class Main {
-    public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> {
-            JFrame frame = new JFrame("Pocket Code");
-            frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-            frame.setSize(640, 480);
-            frame.setVisible(true);
-        });
-    }
-}
-""",
-        "README.md" to """# Java Swing GUI
+    private val SWING_FILES: Map<String, String> by lazy {
+        val starter = SwingFormModel.starterSwingForm()
+        mapOf(
+            "Main.form.json" to SwingFormModel.serializeForm(starter),
+            "Main.java" to SwingJavaGenerator.generateJava(starter),
+            "README.md" to """# Java Swing GUI
 
 A standard Java Swing window built with Pocket Code.
 
-- `Main.form.json` is the form model.
-- `Main.java` is the generated entry point.
+- `Main.form.json` is the visual form model (open with Design UI).
+- `Main.java` is the generated dependency-free Java entry point.
 
 ## Run on a computer
 
@@ -358,7 +340,8 @@ javac Main.java
 java Main
 ```
 """,
-    )
+        )
+    }
 
     private val KOTLIN_FILES = mapOf(
         "settings.gradle.kts" to "rootProject.name = \"my-project\"\n",

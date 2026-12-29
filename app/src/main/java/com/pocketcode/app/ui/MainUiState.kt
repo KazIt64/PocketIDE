@@ -15,6 +15,7 @@ import com.pocketcode.app.data.workspace.run.SqlStatementResult
 import com.pocketcode.app.data.workspace.run.SqlTableInfo
 import com.pocketcode.app.data.workspace.run.completion.CompletionItem
 import com.pocketcode.app.data.workspace.terminal.TerminalEngine
+import com.pocketcode.app.designer.SwingForm
 import com.pocketcode.app.editor.Languages
 import com.pocketcode.app.editor.TextSearch
 import com.pocketcode.app.preview.PreviewState
@@ -201,6 +202,7 @@ sealed interface Overlay {
     data object Runtimes : Overlay
     data object CssTools : Overlay
     data object SqlWorkspace : Overlay
+    data class SwingDesigner(val path: String, val form: SwingForm) : Overlay
     data class Input(
         val action: InputAction,
         val title: String,

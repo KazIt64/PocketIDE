@@ -67,6 +67,11 @@ import com.pocketcode.app.data.workspace.terminal.TerminalKey
 import com.pocketcode.app.data.workspace.run.completion.CompletionContext
 import com.pocketcode.app.data.workspace.run.completion.CompletionItem
 import com.pocketcode.app.data.workspace.run.completion.CompletionManager
+import com.pocketcode.app.designer.FormParseResult
+import com.pocketcode.app.designer.SwingConverter
+import com.pocketcode.app.designer.SwingForm
+import com.pocketcode.app.designer.SwingFormModel
+import com.pocketcode.app.designer.SwingJavaGenerator
 import com.pocketcode.app.editor.Abbreviations
 import com.pocketcode.app.editor.CodeFormatter
 import com.pocketcode.app.editor.EditorTextOps
@@ -3069,6 +3074,10 @@ class MainViewModel(
             openMarkdownPreview(tab.path)
             return
         }
+        if (SwingFormModel.isFormFile(tab.path)) {
+            openSwingDesigner(tab.path)
+            return
+        }
         when (val selection = selectEngine(tab.path)) {
             is SelectionResult.Selected -> {
                 if (_state.value.runConsole.running) {
@@ -4409,5 +4418,95 @@ class MainViewModel(
     fun jumpToPreviewSource(path: String, line: Int) {
         if (!_state.value.isWide) previewController.hideUiKeepServer()
         openFileAt(path, line.coerceAtLeast(1), 1)
+    }
+
+    // --- Swing Designer & Converter (Phase 5) ---
+
+    fun openSwingDesigner(explicitPath: String? = null) {
+        val project = _state.value.project
+        if (project == null) {
+            showMessage("Open a project folder first.")
+            return
+        }
+        val active = _state.value.activePath
+        val formPath = when {
+            explicitPath != null && SwingFormModel.isFormFile(explicitPath) -> explicitPath
+            active != null && SwingFormModel.isFormFile(active) -> active
+            else -> _state.value.files.firstOrNull { SwingFormModel.isFormFile(it.path) }?.path ?: "Main.form.json"
+        }
+        val openTabText = _state.value.tabs.firstOrNull { it.path == formPath }?.text
+        val diskFile = File(project.mirrorDir, formPath)
+        val raw = openTabText ?: if (diskFile.isFile) runCatching { diskFile.readText() }.getOrNull() else null
+        val fallbackClass = SwingFormModel.classNameFromFormPath(formPath)
+        val form = if (raw == null) {
+            SwingFormModel.starterSwingForm().copy(className = fallbackClass)
+        } else {
+            when (val parsed = SwingFormModel.parseForm(raw, fallbackClass)) {
+                is FormParseResult.Ok -> parsed.form
+                is FormParseResult.Err -> {
+                    showMessage("Could not parse $formPath: ${parsed.message}")
+                    return
+                }
+            }
+        }
+        _state.update { it.copy(overlay = Overlay.SwingDesigner(formPath, form)) }
+    }
+
+    fun closeSwingDesigner() {
+        if (_state.value.overlay is Overlay.SwingDesigner) {
+            _state.update { it.copy(overlay = null) }
+        }
+    }
+
+    fun saveSwingForm(formPath: String, form: SwingForm) {
+        val project = _state.value.project ?: return
+        val normalized = SwingFormModel.normalizeForm(form, SwingFormModel.classNameFromFormPath(formPath))
+        val jsonText = SwingFormModel.serializeForm(normalized)
+        val javaPath = SwingFormModel.javaPathFor(formPath, normalized)
+        val javaText = SwingJavaGenerator.generateJava(normalized)
+        viewModelScope.launch {
+            val okJson = syncer.saveMirror(formPath, jsonText)
+            val okJava = syncer.saveMirror(javaPath, javaText)
+            if (okJson) syncer.enqueuePush(viewModelScope, formPath)
+            if (okJava) syncer.enqueuePush(viewModelScope, javaPath)
+            val files = repo.listMirror(project.projectId)
+            _state.update { st ->
+                val updatedTabs = st.tabs.map { tab ->
+                    when (tab.path) {
+                        formPath -> tab.copy(text = jsonText, savedText = jsonText)
+                        javaPath -> tab.copy(text = javaText, savedText = javaText)
+                        else -> tab
+                    }
+                }
+                st.copy(
+                    files = files,
+                    tabs = updatedTabs,
+                    pendingPushes = syncer.pendingPushCount(),
+                )
+            }
+            val activePath = controller?.currentPath
+            if (activePath == formPath) controller?.replaceWholeTextSilently(jsonText, 0, 0)
+            else if (activePath == javaPath) controller?.replaceWholeTextSilently(javaText, 0, 0)
+            showMessage("Saved $formPath and regenerated $javaPath")
+        }
+    }
+
+    fun importSwingJava() {
+        val project = _state.value.project
+        val tab = activeTab()
+        if (project == null || tab == null || !tab.path.endsWith(".java", ignoreCase = true)) {
+            showMessage("Open a Swing .java file to import it into the designer.")
+            return
+        }
+        val code = controller?.editor?.text?.toString()?.takeIf { _state.value.activePath == tab.path } ?: tab.text
+        val fallbackClass = SwingFormModel.sanitizeClassName(tab.path.substringAfterLast('/'))
+        val result = SwingConverter.convertJavaToForm(code, fallbackClass)
+        val dir = if ('/' in tab.path) tab.path.substringBeforeLast('/') else ""
+        val formPath = if (dir.isNotEmpty()) "$dir/${result.form.className}.form.json" else "${result.form.className}.form.json"
+        saveSwingForm(formPath, result.form)
+        _state.update { it.copy(overlay = Overlay.SwingDesigner(formPath, result.form)) }
+        val r = result.report
+        val skipped = if (r.actionsSkipped > 0) " (${r.actionsSkipped} actions skipped)" else ""
+        showMessage("Imported ${r.componentsImported} components, ${r.actionsImported} actions$skipped")
     }
 }

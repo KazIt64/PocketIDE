@@ -62,6 +62,7 @@ import com.pocketcode.app.ui.dialogs.ConflictDialog
 import com.pocketcode.app.ui.dialogs.ImportConflictDialog
 import com.pocketcode.app.ui.dialogs.InputOverlay
 import com.pocketcode.app.ui.dialogs.PocketBanners
+import com.pocketcode.app.ui.designer.SwingDesignerScreen
 import com.pocketcode.app.ui.editor.EditorPane
 import com.pocketcode.app.ui.editor.MarkdownPreviewFullScreen
 import com.pocketcode.app.ui.files.FileTreePanel
@@ -495,6 +496,7 @@ private fun OverlayHost(vm: MainViewModel, state: MainUiState) {
         Overlay.Runtimes -> RuntimesOverlay(vm, state)
         Overlay.CssTools -> CssToolsOverlay(vm, state)
         Overlay.SqlWorkspace -> SqlWorkspaceScreen(vm, state)
+        is Overlay.SwingDesigner -> SwingDesignerScreen(vm, state, overlay.path, overlay.form)
         is Overlay.Input -> InputOverlay(vm, overlay)
         is Overlay.ConfirmDelete -> ConfirmDeleteOverlay(vm, state, overlay)
         null -> Unit

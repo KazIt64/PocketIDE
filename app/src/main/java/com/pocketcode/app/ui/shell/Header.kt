@@ -343,6 +343,10 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                     )
                     PocketMenuItem("Close tab", { close(); vm.closeActiveTab() }, icon = PocketIcons.Close, subtitle = "Ctrl+W", enabled = hasTab)
                     PocketMenuItem("SQL workspace", { close(); vm.openSqlWorkspace() }, icon = PocketIcons.Database)
+                    PocketMenuItem("Design UI (Swing)", { close(); vm.openSwingDesigner() }, icon = PocketIcons.Layout)
+                    if (hasTab && tab != null && tab.path.endsWith(".java", ignoreCase = true)) {
+                        PocketMenuItem("Import Swing (.java) → Designer", { close(); vm.importSwingJava() }, icon = PocketIcons.Import)
+                    }
                     HorizontalDivider(color = colors.ln)
                     PocketMenuItem("Toggle theme", { close(); vm.toggleTheme() }, icon = PocketIcons.Theme)
                     PocketMenuItem("Key bar settings…", { close(); vm.openKeyBarSettings() }, icon = PocketIcons.Keyboard)
