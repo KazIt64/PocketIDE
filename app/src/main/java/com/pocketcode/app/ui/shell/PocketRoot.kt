@@ -57,6 +57,7 @@ import com.pocketcode.app.ui.MainUiState
 import com.pocketcode.app.ui.MainViewModel
 import com.pocketcode.app.ui.Overlay
 import com.pocketcode.app.ui.Panel
+import com.pocketcode.app.ui.dialogs.AdPassDialog
 import com.pocketcode.app.ui.dialogs.ConfirmDeleteOverlay
 import com.pocketcode.app.ui.dialogs.ConflictDialog
 import com.pocketcode.app.ui.dialogs.ImportConflictDialog
@@ -156,7 +157,8 @@ fun PocketRoot(vm: MainViewModel) {
         }
     }
 
-    val consumesBack = state.importConflict != null ||
+    val consumesBack = state.ads.promptFeature != null ||
+        state.importConflict != null ||
         state.onlineConsentPrompt ||
         state.overlay != null ||
         state.conflict != null ||
@@ -193,6 +195,7 @@ fun PocketRoot(vm: MainViewModel) {
             }
             OverlayHost(vm, state)
             if (state.onlineConsentPrompt) OnlineConsentDialog(vm, state)
+            if (state.ads.promptFeature != null) AdPassDialog(vm, state)
             ConflictDialog(vm, state)
             ImportConflictDialog(vm, state)
             CompletionOverlay(vm, state)

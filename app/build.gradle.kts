@@ -18,6 +18,17 @@ val releaseStoreFile = (keystoreProperties.getProperty("storeFile")
     ?.let { rootProject.file(it) }
     ?.takeIf { it.exists() }
 
+// Google's official Android AdMob test IDs. Debug builds ALWAYS use test IDs
+// so testing never risks invalid-traffic policy issues. Release builds read
+// ADMOB_* environment variables (from GitHub Actions secrets/vars) and fall
+// back to test IDs if unset.
+val admobTestAppId = "ca-app-pub-3940256099942544~3347511713"
+val admobTestInterstitialId = "ca-app-pub-3940256099942544/1033173712"
+val admobTestRewardedId = "ca-app-pub-3940256099942544/5224354917"
+val releaseAdmobAppId = System.getenv("ADMOB_APP_ID")?.takeIf { it.isNotBlank() } ?: admobTestAppId
+val releaseAdmobInterstitialId = System.getenv("ADMOB_INTERSTITIAL_ID")?.takeIf { it.isNotBlank() } ?: admobTestInterstitialId
+val releaseAdmobRewardedId = System.getenv("ADMOB_REWARDED_ID")?.takeIf { it.isNotBlank() } ?: admobTestRewardedId
+
 android {
     namespace = "com.pocketcode.app"
     compileSdk = 35
@@ -52,9 +63,17 @@ android {
     }
 
     buildTypes {
+        debug {
+            manifestPlaceholders["admobAppId"] = admobTestAppId
+            buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$admobTestInterstitialId\"")
+            buildConfigField("String", "ADMOB_REWARDED_ID", "\"$admobTestRewardedId\"")
+        }
         release {
             // Fall back to the debug key so CI releases stay installable without secrets.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            manifestPlaceholders["admobAppId"] = releaseAdmobAppId
+            buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$releaseAdmobInterstitialId\"")
+            buildConfigField("String", "ADMOB_REWARDED_ID", "\"$releaseAdmobRewardedId\"")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -136,6 +155,9 @@ dependencies {
     implementation("com.github.termux.termux-app:terminal-view:v0.118.1") {
         exclude(group = "com.github.termux.termux-app", module = "terminal-emulator")
     }                                                     // Apache-2.0
+
+    // Google AdMob (update download interstitial + optional 24h rewarded pass).
+    implementation("com.google.android.gms:play-services-ads:23.6.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

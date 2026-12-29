@@ -1,0 +1,34 @@
+package com.pocketcode.app.ads
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AdPassPolicyTest {
+
+    @Test
+    fun activeAndExpiryRulesFollow24HourWindow() {
+        val now = 1_700_000_000_000L
+        assertFalse(AdPassPolicy.isActive(0L, now))
+        assertFalse(AdPassPolicy.isActive(now, now))
+        assertFalse(AdPassPolicy.isActive(now - 1L, now))
+
+        val expiry = AdPassPolicy.grantExpiry(now)
+        assertEquals(now + 24L * 60L * 60L * 1000L, expiry)
+        assertTrue(AdPassPolicy.isActive(expiry, now))
+        assertTrue(AdPassPolicy.isActive(expiry, expiry - 1L))
+        assertFalse(AdPassPolicy.isActive(expiry, expiry))
+    }
+
+    @Test
+    fun remainingLabelFormatsHoursAndMinutesCleanly() {
+        val now = 1_000_000_000L
+        assertEquals("", AdPassPolicy.remainingLabel(now, now))
+        assertEquals("", AdPassPolicy.remainingLabel(now - 5_000L, now))
+        assertEquals("1m left", AdPassPolicy.remainingLabel(now + 10_000L, now))
+        assertEquals("45m left", AdPassPolicy.remainingLabel(now + 45L * 60_000L, now))
+        assertEquals("24h left", AdPassPolicy.remainingLabel(now + AdPassPolicy.PASS_DURATION_MS, now))
+        assertEquals("2h 15m left", AdPassPolicy.remainingLabel(now + (2L * 60L + 15L) * 60_000L, now))
+    }
+}

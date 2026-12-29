@@ -840,7 +840,7 @@ private fun LanShareDialog(vm: MainViewModel, preview: PreviewState) {
             PocketSwitchRow(
                 title = "Share on local Wi-Fi",
                 checked = preview.wifiShareEnabled,
-                onCheckedChange = { vm.setPreviewWifiShare(it) },
+                onCheckedChange = { vm.requestWifiShareWithAd(it) },
                 subtitle = if (preview.wifiShareEnabled && preview.lanUrl != null) {
                     "Active on your Wi-Fi network"
                 } else {

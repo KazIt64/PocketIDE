@@ -1,5 +1,6 @@
 package com.pocketcode.app.ui
 
+import com.pocketcode.app.ads.AdUiState
 import com.pocketcode.app.data.projects.OpenedProject
 import com.pocketcode.app.data.projects.ProjectFile
 import com.pocketcode.app.data.runtimes.LinuxRuntimeUiState
@@ -261,6 +262,7 @@ data class MainUiState(
     val pendingPushes: Int = 0,
     val pushFailure: String? = null,
     val update: UpdateUiState = UpdateUiState(),
+    val ads: AdUiState = AdUiState(),
 ) {
     val activeTab: EditorTab? get() = tabs.firstOrNull { it.path == activePath }
 

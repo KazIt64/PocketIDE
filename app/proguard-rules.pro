@@ -34,3 +34,7 @@
 -dontwarn org.mozilla.javascript.**
 -dontwarn org.eclipse.jdt.**
 -dontwarn com.android.tools.r8.**
+
+# Google Mobile Ads SDK (AdMob)
+-keep class com.google.android.gms.ads.** { *; }
+-dontwarn com.google.android.gms.ads.**

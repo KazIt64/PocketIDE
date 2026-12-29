@@ -1,5 +1,6 @@
 package com.pocketcode.app.ui
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -15,6 +16,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.pocketcode.app.AppContainer
+import com.pocketcode.app.ads.AdManager
+import com.pocketcode.app.ads.AdPassFeature
 import com.pocketcode.app.data.projects.CursorPos
 import com.pocketcode.app.data.projects.OpenedProject
 import com.pocketcode.app.data.projects.PinnedItem
@@ -116,6 +119,7 @@ class MainViewModel(
     private val linuxEnvManager: LinuxEnvManager,
     private val updater: AppUpdater,
     private val previewController: PreviewController,
+    private val adManager: AdManager,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(MainUiState())
@@ -143,6 +147,7 @@ class MainViewModel(
 
     private var pendingNewProjectName: String? = null
     private var pendingNewProjectTemplateId: String = "html"
+    private var pendingPassAction: (() -> Unit)? = null
 
     private val completionManager = CompletionManager()
 
@@ -208,6 +213,11 @@ class MainViewModel(
         viewModelScope.launch {
             previewController.state.collect { preview ->
                 _state.update { it.copy(preview = preview) }
+            }
+        }
+        viewModelScope.launch {
+            adManager.state.collect { ads ->
+                _state.update { it.copy(ads = ads) }
             }
         }
         viewModelScope.launch {
@@ -323,6 +333,7 @@ class MainViewModel(
         appForeground = true
         startPolling()
         updater.onAppForeground()
+        adManager.initialize()
         maybeAutoCheckForUpdates()
     }
 
@@ -368,6 +379,14 @@ class MainViewModel(
         }
     }
 
+    fun downloadUpdateWithAd(activity: Activity?) {
+        if (updateDownloadJob?.isActive == true) return
+        val update = updater.state.value
+        if (update.release == null) return
+        if (update.phase != UpdatePhase.AVAILABLE && update.phase != UpdatePhase.FAILED) return
+        adManager.showUpdateInterstitial(activity) { downloadUpdate() }
+    }
+
     fun downloadUpdate() {
         if (updateDownloadJob?.isActive == true) return
         val update = updater.state.value
@@ -411,6 +430,10 @@ class MainViewModel(
 
     fun handleEscape(): Boolean {
         val s = _state.value
+        if (s.ads.promptFeature != null) {
+            dismissAdPassPrompt()
+            return true
+        }
         if (s.importConflict != null) {
             cancelImport()
             return true
@@ -4304,6 +4327,7 @@ class MainViewModel(
                     container.linuxEnvManager,
                     container.appUpdater,
                     container.previewController,
+                    container.adManager,
                 )
             }
         }
@@ -4516,5 +4540,64 @@ class MainViewModel(
         val r = result.report
         val skipped = if (r.actionsSkipped > 0) " (${r.actionsSkipped} actions skipped)" else ""
         showMessage("Imported ${r.componentsImported} components, ${r.actionsImported} actions$skipped")
+    }
+
+    // --- AdMob 24h Rewarded Pass ---
+
+    fun requestWifiShareWithAd(enabled: Boolean) {
+        if (!enabled || adManager.isPassActive()) {
+            setPreviewWifiShare(enabled)
+            return
+        }
+        pendingPassAction = { setPreviewWifiShare(true) }
+        adManager.openPassPrompt(AdPassFeature.WIFI_SHARE)
+    }
+
+    fun requestSwingSaveWithAd(formPath: String, form: SwingForm, onSaved: () -> Unit) {
+        if (adManager.isPassActive()) {
+            saveSwingForm(formPath, form)
+            onSaved()
+            return
+        }
+        pendingPassAction = {
+            saveSwingForm(formPath, form)
+            onSaved()
+        }
+        adManager.openPassPrompt(AdPassFeature.SWING_EXPORT)
+    }
+
+    fun openSupportPassPrompt() {
+        pendingPassAction = null
+        adManager.openPassPrompt(AdPassFeature.SWING_EXPORT)
+    }
+
+    fun watchAdForPass(activity: Activity?) {
+        adManager.showRewardedPass(
+            activity = activity,
+            onUnlocked = {
+                val action = pendingPassAction
+                pendingPassAction = null
+                showMessage("24-hour pass unlocked — thank you!")
+                action?.invoke()
+            },
+            onDismissedWithoutReward = {
+                adManager.setPromptError("Watch the full short ad to unlock the 24-hour pass.")
+            },
+            onUnavailable = { msg ->
+                adManager.setPromptError(msg)
+            },
+        )
+    }
+
+    fun continueWithoutAdOffline() {
+        val action = pendingPassAction
+        pendingPassAction = null
+        adManager.dismissPassPrompt()
+        action?.invoke()
+    }
+
+    fun dismissAdPassPrompt() {
+        pendingPassAction = null
+        adManager.dismissPassPrompt()
     }
 }

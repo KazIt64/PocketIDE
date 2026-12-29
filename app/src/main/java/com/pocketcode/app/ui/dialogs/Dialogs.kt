@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.pocketcode.app.ads.findActivity
 import com.pocketcode.app.data.projects.ProjectFile
 import com.pocketcode.app.data.projects.Templates
 import com.pocketcode.app.data.update.UpdatePhase
@@ -457,6 +460,7 @@ fun PocketBanners(vm: MainViewModel, state: MainUiState) {
 @Composable
 private fun UpdateBanner(vm: MainViewModel, state: MainUiState) {
     val colors = LocalPocketColors.current
+    val context = LocalContext.current
     val update = state.update
     val release = update.release ?: return
     if (update.bannerDismissed) return
@@ -466,7 +470,7 @@ private fun UpdateBanner(vm: MainViewModel, state: MainUiState) {
             background = colors.ac.copy(alpha = 0.16f),
             actionLabel = "Update",
             actionSecondary = "Later",
-            onAction = { vm.downloadUpdate() },
+            onAction = { vm.downloadUpdateWithAd(context.findActivity()) },
             onSecondary = { vm.dismissUpdateBanner() },
         )
         UpdatePhase.DOWNLOADING -> Banner(
@@ -673,6 +677,90 @@ fun TemplateCards(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Optional 24-hour Rewarded Ad pass prompt for Swing Java export and Wi-Fi QR sharing. */
+@Composable
+fun AdPassDialog(vm: MainViewModel, state: MainUiState) {
+    val feature = state.ads.promptFeature ?: return
+    val colors = LocalPocketColors.current
+    val context = LocalContext.current
+    val loading = state.ads.loadingAd
+    val error = state.ads.promptError
+    OverlayFrame(
+        title = feature.title,
+        onClose = { vm.dismissAdPassPrompt() },
+        maxWidth = 460.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = feature.description,
+                color = colors.fg,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = "Writing and running code stays 100% ad-free. One short video unlocks both features for 24 hours.",
+                color = colors.dm,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (loading) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = colors.ac,
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = "Loading short ad…",
+                        color = colors.dm,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            if (!error.isNullOrBlank()) {
+                Text(
+                    text = error,
+                    color = colors.danger,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PocketButton(
+                    text = "Cancel",
+                    onClick = { vm.dismissAdPassPrompt() },
+                    height = 42.dp,
+                )
+                Spacer(Modifier.weight(1f))
+                if (!error.isNullOrBlank() && error.contains("offline", ignoreCase = true)) {
+                    PocketButton(
+                        text = "Continue offline",
+                        onClick = { vm.continueWithoutAdOffline() },
+                        height = 42.dp,
+                    )
+                }
+                PocketButton(
+                    text = if (loading) "Loading…" else "Watch ad (24h)",
+                    onClick = { vm.watchAdForPass(context.findActivity()) },
+                    enabled = !loading,
+                    primary = true,
+                    height = 42.dp,
+                    leadingIcon = PocketIcons.Play,
+                )
             }
         }
     }
