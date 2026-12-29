@@ -1,23 +1,36 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# PocketIDE ProGuard / R8 keep rules
+# Note: release minify stays off by default to preserve LGPL-2.1 relinking
+# and dynamic reflection inside Chaquopy, ECJ, D8, Rhino, and LuaJ.
 
-# Add any project specific keep options here:
+-keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.viewclass {
-#   public *;
-#}
+# kotlinx.serialization models & generated serializers
+-keepclassmembers class com.pocketcode.app.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.pocketcode.app.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Android services & isolated run-engine hosts
+-keep class com.pocketcode.app.data.workspace.run.host.** { *; }
+-keep class com.pocketcode.app.preview.PreviewService { *; }
+-keep class com.pocketcode.app.data.update.InstallStatusReceiver { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renameSourceFile SourceFile
+# Sora Editor (LGPL-2.1, unmodified)
+-keep class io.github.rosemoe.sora.** { *; }
+-dontwarn io.github.rosemoe.sora.**
+
+# Termux terminal emulator & JNI
+-keep class com.termux.terminal.** { *; }
+-keep class com.termux.view.** { *; }
+
+# Embedded language engines (Chaquopy, Rhino, LuaJ, ECJ, D8)
+-keep class com.chaquo.python.** { *; }
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.luaj.** { *; }
+-keep class org.eclipse.jdt.** { *; }
+-keep class com.android.tools.r8.** { *; }
+-dontwarn org.mozilla.javascript.**
+-dontwarn org.eclipse.jdt.**
+-dontwarn com.android.tools.r8.**

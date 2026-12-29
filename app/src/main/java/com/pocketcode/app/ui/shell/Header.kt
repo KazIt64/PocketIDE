@@ -310,7 +310,7 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                         onClick = { close(); vm.runAppPreview() },
                         icon = PocketIcons.Eye,
                     )
-                    if (hasTab && tab != null && (tab.path.endsWith(".html", true) || tab.path.endsWith(".htm", true))) {
+                    if (tab != null && (tab.path.endsWith(".html", true) || tab.path.endsWith(".htm", true))) {
                         PocketMenuItem(
                             text = "Preview current file",
                             onClick = { close(); vm.runCurrentFilePreview() },
@@ -344,7 +344,7 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                     PocketMenuItem("Close tab", { close(); vm.closeActiveTab() }, icon = PocketIcons.Close, subtitle = "Ctrl+W", enabled = hasTab)
                     PocketMenuItem("SQL workspace", { close(); vm.openSqlWorkspace() }, icon = PocketIcons.Database)
                     PocketMenuItem("Design UI (Swing)", { close(); vm.openSwingDesigner() }, icon = PocketIcons.Layout)
-                    if (hasTab && tab != null && tab.path.endsWith(".java", ignoreCase = true)) {
+                    if (tab != null && tab.path.endsWith(".java", ignoreCase = true)) {
                         PocketMenuItem("Import Swing (.java) → Designer", { close(); vm.importSwingJava() }, icon = PocketIcons.Import)
                     }
                     HorizontalDivider(color = colors.ln)
