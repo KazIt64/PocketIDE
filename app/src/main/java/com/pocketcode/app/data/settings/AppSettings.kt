@@ -9,6 +9,7 @@ enum class ThemeMode { DARCULA, LIGHT }
 
 object SettingsDefaults {
     val THEME = ThemeMode.DARCULA
+    const val CLASSIC_UI = false
     const val FONT_SIZE = 14
     const val TAB_SIZE = 2
     const val WORD_WRAP = false
@@ -35,6 +36,7 @@ object SettingsDefaults {
 /** All DataStore-backed settings with the same defaults as the web app. */
 data class AppSettings(
     val theme: ThemeMode = SettingsDefaults.THEME,
+    val classicUi: Boolean = SettingsDefaults.CLASSIC_UI,
     val customTheme: CustomThemeConfig = CustomThemeConfig(),
     val fontSize: Int = SettingsDefaults.FONT_SIZE,
     val tabSize: Int = SettingsDefaults.TAB_SIZE,
@@ -63,7 +65,11 @@ data class AppSettings(
 ) {
     val editorBackground: Long
         get() = CustomThemeLogic.parseHexArgb(customTheme.editorBgHex)?.toLong()?.and(0xFFFFFFFFL)
-            ?: if (theme == ThemeMode.DARCULA) 0xFF0E1015 else 0xFFFFFFFF
+            ?: when {
+                theme == ThemeMode.LIGHT -> 0xFFFFFFFF
+                classicUi -> 0xFF121318
+                else -> 0xFF0E1015
+            }
 }
 
 /** Pure list operations for recents (max 8) and pinned items (max 12). */

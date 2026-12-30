@@ -321,19 +321,29 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                 .padding(bottom = 16.dp),
         ) {
             PocketSectionLabel("Appearance")
+            PocketSwitchRow(
+                title = "Classic UI",
+                checked = s.classicUi,
+                onCheckedChange = { vm.setClassicUi(it) },
+                subtitle = if (s.classicUi) {
+                    "Using classic IntelliJ layout and colors"
+                } else {
+                    "Using Studio Bento layout — turn on to switch back to the old UI"
+                },
+            )
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PocketToggleChip(
-                    label = "Studio Dark",
+                    label = if (s.classicUi) "Darcula" else "Studio Dark",
                     selected = s.theme == ThemeMode.DARCULA,
                     onClick = { vm.setTheme(ThemeMode.DARCULA) },
                     mono = false,
                 )
                 PocketToggleChip(
-                    label = "Studio Light",
+                    label = if (s.classicUi) "IntelliJ Light" else "Studio Light",
                     selected = s.theme == ThemeMode.LIGHT,
                     onClick = { vm.setTheme(ThemeMode.LIGHT) },
                     mono = false,

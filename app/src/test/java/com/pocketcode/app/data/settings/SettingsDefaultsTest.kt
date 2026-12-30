@@ -16,6 +16,7 @@ class SettingsDefaultsTest {
     fun defaultsMatchWebApp() {
         val s = AppSettings()
         assertEquals(ThemeMode.DARCULA, s.theme)
+        assertFalse(s.classicUi)
         assertEquals(14, s.fontSize)
         assertEquals(2, s.tabSize)
         assertFalse(s.wordWrap)
@@ -56,7 +57,9 @@ class SettingsDefaultsTest {
     @Test
     fun editorBackgroundFollowsTheme() {
         assertEquals(0xFF0E1015, AppSettings(theme = ThemeMode.DARCULA).editorBackground)
+        assertEquals(0xFF121318, AppSettings(theme = ThemeMode.DARCULA, classicUi = true).editorBackground)
         assertEquals(0xFFFFFFFF, AppSettings(theme = ThemeMode.LIGHT).editorBackground)
+        assertEquals(0xFFFFFFFF, AppSettings(theme = ThemeMode.LIGHT, classicUi = true).editorBackground)
         assertEquals(
             0xFF1A1B26,
             AppSettings(customTheme = CustomThemeConfig(editorBgHex = "#1A1B26")).editorBackground,

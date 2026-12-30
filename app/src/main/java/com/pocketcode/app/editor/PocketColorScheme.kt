@@ -111,6 +111,39 @@ class PocketColorScheme(isDark: Boolean) : EditorColorScheme(isDark) {
                 danger = 0xFFF87171.toInt(),
                 ok = 0xFF10B981.toInt(),
             )
+
+            /** Classic Darcula tokens from :root[data-theme="dark"]. */
+            val CLASSIC_DARK = Palette(
+                isDark = true,
+                remote = "dark",
+                editorBackground = 0xFF121318.toInt(),
+                panelBackground = 0xFF20222B.toInt(),
+                panelAlt = 0xFF272A34.toInt(),
+                border = 0xFF343743.toInt(),
+                foreground = 0xFFE4E6EB.toInt(),
+                dim = 0xFF9DA0A8.toInt(),
+                accent = 0xFF6C9CFF.toInt(),
+                lineNumber = 0xFF7A7D8A.toInt(),
+                gutter = 0xFF7A7D8A.toInt(),
+                currentLine = 0xFF1D202B.toInt(),
+                selection = 0xFF2C3350.toInt(),
+                matched = 0xFF2D3A5E.toInt(),
+                keyword = 0xFF8AB4FF.toInt(),
+                string = 0xFF7FC960.toInt(),
+                number = 0xFF44C8FF.toInt(),
+                comment = 0xFF8B8F9A.toInt(),
+                function = 0xFF7CC8FF.toInt(),
+                tag = 0xFF9BB8FF.toInt(),
+                property = 0xFFD08FFF.toInt(),
+                operator = 0xFFE4E6EB.toInt(),
+                heading = 0xFF8AB4FF.toInt(),
+                link = 0xFF6C9CFF.toInt(),
+                meta = 0xFFD08FFF.toInt(),
+                annotation = 0xFFD08FFF.toInt(),
+                type = 0xFF56C8D8.toInt(),
+                danger = 0xFFF2C94C.toInt(),
+                ok = 0xFF7FC960.toInt(),
+            )
         }
 
         fun withCustom(custom: CustomThemeConfig): Palette {

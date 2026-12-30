@@ -36,6 +36,7 @@ class SettingsRepository(private val context: Context) {
 
     private object Keys {
         val theme = stringPreferencesKey("theme")
+        val classicUi = booleanPreferencesKey("ui.classic")
         val customTheme = stringPreferencesKey("theme.custom")
         val fontSize = intPreferencesKey("editor.fontSize")
         val tabSize = intPreferencesKey("editor.tabSize")
@@ -77,6 +78,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setTheme(mode: ThemeMode) = update { it.copy(theme = mode) }
+    suspend fun setClassicUi(enabled: Boolean) = update { it.copy(classicUi = enabled) }
     suspend fun setCustomTheme(config: CustomThemeConfig) = update { it.copy(customTheme = config) }
     suspend fun setThemeAndCustom(mode: ThemeMode, config: CustomThemeConfig) =
         update { it.copy(theme = mode, customTheme = config) }
@@ -175,6 +177,7 @@ class SettingsRepository(private val context: Context) {
         val defaults = AppSettings()
         return AppSettings(
             theme = this[Keys.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: defaults.theme,
+            classicUi = this[Keys.classicUi] ?: defaults.classicUi,
             customTheme = this[Keys.customTheme]?.let { raw ->
                 runCatching { json.decodeFromString<CustomThemeConfig>(raw) }.getOrNull()
             } ?: defaults.customTheme,
@@ -207,6 +210,7 @@ class SettingsRepository(private val context: Context) {
 
     private fun androidx.datastore.preferences.core.MutablePreferences.write(s: AppSettings) {
         this[Keys.theme] = s.theme.name
+        this[Keys.classicUi] = s.classicUi
         this[Keys.customTheme] = json.encodeToString(s.customTheme)
         this[Keys.fontSize] = s.fontSize
         this[Keys.tabSize] = s.tabSize

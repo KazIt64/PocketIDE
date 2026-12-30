@@ -111,13 +111,13 @@ fun ThemeCustomizerOverlay(vm: MainViewModel, state: MainUiState) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PocketToggleChip(
-                    label = "Studio Dark",
+                    label = if (settings.classicUi) "Darcula" else "Studio Dark",
                     selected = settings.theme == ThemeMode.DARCULA,
                     onClick = { vm.setTheme(ThemeMode.DARCULA) },
                     mono = false,
                 )
                 PocketToggleChip(
-                    label = "Studio Light",
+                    label = if (settings.classicUi) "IntelliJ Light" else "Studio Light",
                     selected = settings.theme == ThemeMode.LIGHT,
                     onClick = { vm.setTheme(ThemeMode.LIGHT) },
                     mono = false,

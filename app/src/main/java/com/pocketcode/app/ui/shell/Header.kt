@@ -86,8 +86,8 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .size(if (colors.classicUi) 24.dp else 26.dp)
+                            .clip(RoundedCornerShape(if (colors.classicUi) 4.dp else 8.dp))
                             .background(colors.ac),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -378,7 +378,7 @@ private fun HeaderRunButton(
     onClick: () -> Unit,
 ) {
     val colors = LocalPocketColors.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(if (colors.classicUi) 10.dp else 12.dp)
     val contentTint = if (enabled) colors.onRun else colors.dm.copy(alpha = 0.5f)
     val background = if (enabled) {
         Brush.linearGradient(listOf(colors.run, colors.runEnd))
@@ -394,7 +394,7 @@ private fun HeaderRunButton(
             .background(background)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Run" }
-            .padding(horizontal = if (compact) 0.dp else 14.dp),
+            .padding(horizontal = if (compact) 0.dp else if (colors.classicUi) 13.dp else 14.dp),
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {

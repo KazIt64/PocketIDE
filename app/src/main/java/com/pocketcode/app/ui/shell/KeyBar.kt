@@ -74,13 +74,14 @@ fun PocketKeyBarColumn(vm: MainViewModel, state: MainUiState, imeVisible: Boolea
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 for (key in keys) {
-                    val shape = RoundedCornerShape(8.dp)
+                    val shape = RoundedCornerShape(if (colors.classicUi) 4.dp else 8.dp)
+                    val keyMin = if (colors.classicUi) 48.dp else 44.dp
                     Box(
                         modifier = Modifier
-                            .heightIn(min = 44.dp)
-                            .widthIn(min = 44.dp)
+                            .heightIn(min = keyMin)
+                            .widthIn(min = keyMin)
                             .clip(shape)
-                            .background(colors.pn2)
+                            .background(if (colors.classicUi) colors.bg else colors.pn2)
                             .border(1.dp, colors.ln, shape)
                             .clickable(role = Role.Button) { vm.onKeyBarClick(key) }
                             .semantics { contentDescription = KeyBarConfig.aria(key.label) }

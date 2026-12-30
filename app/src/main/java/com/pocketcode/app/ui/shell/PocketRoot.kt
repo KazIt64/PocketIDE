@@ -177,6 +177,7 @@ fun PocketRoot(vm: MainViewModel) {
         mode = state.settings.theme,
         largeText = state.settings.largeText,
         customTheme = state.settings.customTheme,
+        classicUi = state.settings.classicUi,
     ) {
         val colors = LocalPocketColors.current
         val imeVisible = WindowInsets.isImeVisible
@@ -340,17 +341,21 @@ private fun CompactContent(vm: MainViewModel, state: MainUiState, imeVisible: Bo
                 PocketTabs(vm, state)
                 PocketBreadcrumbs(vm, state)
             }
-            val wellShape = RoundedCornerShape(14.dp)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = if (imeVisible) 2.dp else 6.dp)
-                    .clip(wellShape)
-                    .background(colors.edbg)
-                    .border(1.dp, colors.ln, wellShape),
-            ) {
-                EditorPane(vm, state, Modifier.fillMaxSize())
+            if (colors.classicUi) {
+                EditorPane(vm, state, Modifier.weight(1f).fillMaxWidth())
+            } else {
+                val wellShape = RoundedCornerShape(14.dp)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = if (imeVisible) 2.dp else 6.dp)
+                        .clip(wellShape)
+                        .background(colors.edbg)
+                        .border(1.dp, colors.ln, wellShape),
+                ) {
+                    EditorPane(vm, state, Modifier.fillMaxSize())
+                }
             }
         }
         PocketKeyBarColumn(vm, state, imeVisible)
@@ -390,17 +395,21 @@ private fun WideShell(vm: MainViewModel, state: MainUiState, imeVisible: Boolean
                     PocketTabs(vm, state)
                     PocketBreadcrumbs(vm, state)
                 }
-                val wellShape = RoundedCornerShape(14.dp)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                        .clip(wellShape)
-                        .background(colors.edbg)
-                        .border(1.dp, colors.ln, wellShape),
-                ) {
-                    EditorPane(vm, state, Modifier.fillMaxSize())
+                if (colors.classicUi) {
+                    EditorPane(vm, state, Modifier.weight(1f).fillMaxWidth())
+                } else {
+                    val wellShape = RoundedCornerShape(14.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .clip(wellShape)
+                            .background(colors.edbg)
+                            .border(1.dp, colors.ln, wellShape),
+                    ) {
+                        EditorPane(vm, state, Modifier.fillMaxSize())
+                    }
                 }
                 PocketKeyBarColumn(vm, state, imeVisible)
             }

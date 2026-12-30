@@ -242,12 +242,12 @@ fun PocketToggleChip(
     mono: Boolean = true,
 ) {
     val colors = LocalPocketColors.current
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(if (colors.classicUi) 8.dp else 10.dp)
     Box(
         modifier = modifier
             .heightIn(min = 40.dp)
             .clip(shape)
-            .background(if (selected) colors.ac else colors.pn2)
+            .background(if (selected) colors.ac else if (colors.classicUi) colors.bg else colors.pn2)
             .border(1.dp, if (selected) colors.ac else colors.ln, shape)
             .clickable(role = Role.Checkbox, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),

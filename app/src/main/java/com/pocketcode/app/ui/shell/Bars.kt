@@ -61,12 +61,12 @@ fun PocketTabs(vm: MainViewModel, state: MainUiState) {
             runCatching { listState.animateScrollToItem(index) }
         }
     }
-    Column(Modifier.fillMaxWidth().background(colors.bg)) {
+    Column(Modifier.fillMaxWidth().background(if (colors.classicUi) colors.pn else colors.bg)) {
         LazyRow(
             state = listState,
             modifier = Modifier.fillMaxWidth().height(TAB_HEIGHT),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = if (colors.classicUi) PaddingValues(horizontal = 0.dp) else PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+            horizontalArrangement = if (colors.classicUi) Arrangement.Start else Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items(state.tabs, key = { it.path }) { tab ->
@@ -78,6 +78,7 @@ fun PocketTabs(vm: MainViewModel, state: MainUiState) {
                 )
             }
         }
+        if (colors.classicUi) HorizontalDividerLine()
     }
 }
 
@@ -89,6 +90,67 @@ private fun TabStripItem(
     onClose: () -> Unit,
 ) {
     val colors = LocalPocketColors.current
+    if (colors.classicUi) {
+        val background = if (active) colors.bg else colors.pn
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .background(background),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clickable(role = Role.Tab, onClick = onSelect)
+                    .padding(start = 12.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (tab.dirty) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(colors.ac),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    text = tab.name,
+                    color = if (active) colors.fg else colors.dm,
+                    fontFamily = PocketFonts.Inter,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.width(2.dp))
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(role = Role.Button, onClick = onClose)
+                        .semantics { contentDescription = "Close ${tab.name}" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = PocketIcons.Close,
+                        contentDescription = null,
+                        tint = colors.dm,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+            if (active) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(colors.ac),
+                )
+            }
+        }
+        return
+    }
     val shape = RoundedCornerShape(10.dp)
     Row(
         modifier = Modifier
@@ -241,7 +303,13 @@ fun PocketStatusBar(vm: MainViewModel, state: MainUiState) {
                 StatusSegment("Spaces: ${state.settings.tabSize}", colors.dm)
             }
             StatusSeparator()
-            StatusSegment(if (state.settings.theme.name == "DARCULA") "Darcula" else "IntelliJ Light", colors.dm)
+            val themeLabel = when {
+                colors.classicUi && state.settings.theme.name == "DARCULA" -> "Darcula"
+                colors.classicUi -> "IntelliJ Light"
+                state.settings.theme.name == "DARCULA" -> "Studio Dark"
+                else -> "Studio Light"
+            }
+            StatusSegment(themeLabel, colors.dm)
             if (state.pendingPushes > 0) {
                 StatusSeparator()
                 StatusSegment("Saving ${state.pendingPushes} file${if (state.pendingPushes == 1) "" else "s"}", colors.ac)

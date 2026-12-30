@@ -229,6 +229,7 @@ class MainViewModel(
                 _state.update { it.copy(settings = settings, settingsLoaded = true) }
                 val editorChanged = previous == null ||
                     previous.theme != settings.theme ||
+                    previous.classicUi != settings.classicUi ||
                     previous.customTheme != settings.customTheme ||
                     previous.fontSize != settings.fontSize ||
                     previous.tabSize != settings.tabSize ||
@@ -1519,7 +1520,12 @@ class MainViewModel(
             list += CommandItem("share_file", "Share current file", "Send through another app", { shareCurrentFile() })
         }
         list += CommandItem("runtimes", "Runtimes\u2026", "Offline Linux runtime and online runner", { openRuntimes() })
-        list += CommandItem("theme", "Toggle theme", "Studio Dark / Studio Light", { toggleTheme() })
+        list += CommandItem(
+            "theme",
+            "Toggle theme",
+            if (s.settings.classicUi) "Darcula / IntelliJ Light" else "Studio Dark / Studio Light",
+            { toggleTheme() },
+        )
         list += CommandItem("customize_theme", "Customize theme colors\u2026", "Presets, accent, editor and syntax colors", { openThemeCustomizer() })
         list += CommandItem("keybar", "Key bar settings\u2026", "Customize keys per language", { openKeyBarSettings() })
         list += CommandItem("shortcuts", "Keyboard shortcuts", "Hardware and key bar reference", { openShortcuts() })
@@ -3936,6 +3942,10 @@ class MainViewModel(
         viewModelScope.launch { settingsRepo.setTheme(mode) }
     }
 
+    fun setClassicUi(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setClassicUi(enabled) }
+    }
+
     fun toggleTheme() {
         val next = if (_state.value.settings.theme == ThemeMode.DARCULA) ThemeMode.LIGHT else ThemeMode.DARCULA
         setTheme(next)
@@ -3994,7 +4004,11 @@ class MainViewModel(
     }
 
     private fun paletteFor(settings: AppSettings): PocketColorScheme.Palette {
-        val base = if (settings.theme == ThemeMode.DARCULA) PocketColorScheme.Palette.DARK else PocketColorScheme.Palette.LIGHT
+        val base = when {
+            settings.theme == ThemeMode.LIGHT -> PocketColorScheme.Palette.LIGHT
+            settings.classicUi -> PocketColorScheme.Palette.CLASSIC_DARK
+            else -> PocketColorScheme.Palette.DARK
+        }
         return base.withCustom(settings.customTheme)
     }
 

@@ -54,6 +54,58 @@ private val BOTTOM_ITEMS = listOf(
 @Composable
 fun PocketBottomBar(vm: MainViewModel, state: MainUiState) {
     val colors = LocalPocketColors.current
+    if (colors.classicUi) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.pn)
+                .navigationBarsPadding(),
+        ) {
+            HorizontalDividerLine()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(60.dp)
+                    .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (item in BOTTOM_ITEMS) {
+                    val selected = if (item.panel == Panel.FILES) {
+                        state.drawerOpen
+                    } else {
+                        state.activePanel == item.panel
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clickable(role = Role.Tab) { vm.openBottomPanel(item.panel) }
+                            .semantics { contentDescription = item.panel.label },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = null,
+                            tint = if (selected) colors.ac else colors.dm,
+                            modifier = Modifier.size(21.dp),
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = item.panel.label,
+                            color = if (selected) colors.ac else colors.dm,
+                            fontFamily = PocketFonts.Inter,
+                            fontSize = 10.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     val trayShape = RoundedCornerShape(14.dp)
     val itemShape = RoundedCornerShape(10.dp)
     Column(

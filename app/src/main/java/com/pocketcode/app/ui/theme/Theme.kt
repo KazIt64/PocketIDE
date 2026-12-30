@@ -67,6 +67,7 @@ data class PocketColors(
     val runEnd: Color = Color(0xFFD97706),
     val onAccent: Color = Color.White,
     val onRun: Color = Color.White,
+    val classicUi: Boolean = false,
 ) {
     val dangerContainer: Color get() = danger.copy(alpha = 0.16f)
 }
@@ -138,8 +139,85 @@ object PocketPalette {
         onRun = Color(0xFF1F1302),
     )
 
-    fun forMode(mode: ThemeMode, custom: CustomThemeConfig = CustomThemeConfig()): PocketColors {
-        val base = if (mode == ThemeMode.LIGHT) Light else Dark
+    /** Classic IntelliJ Light palette (pre-Studio Bento). */
+    val ClassicLight = PocketColors(
+        isDark = false,
+        bg = Color(0xFFF8F9FA),
+        edbg = Color(0xFFFFFFFF),
+        pn = Color(0xFFF0F1F4),
+        pn2 = Color(0xFFE4E6EC),
+        ln = Color(0xFFD0D4DD),
+        ln2 = Color(0xFFB8BDC6),
+        fg = Color(0xFF1A1D23),
+        dm = Color(0xFF6E7380),
+        ac = Color(0xFF3A6BFF),
+        sel = Color(0xFFD6E4FF),
+        sel2 = Color(0xFFB8CCFF),
+        sel3 = Color(0xFF9FB3FF),
+        esel = Color(0xFFB8D0FF),
+        cl = Color(0xFFE8EDF7),
+        gu = Color(0xFF8A8FA6),
+        kw = Color(0xFF0044CC),
+        st = Color(0xFF0A7B1E),
+        nu = Color(0xFF1A55E8),
+        co = Color(0xFF8E8E96),
+        fn = Color(0xFF005A8A),
+        tg = Color(0xFF0044CC),
+        pr = Color(0xFF8B0A9E),
+        danger = Color(0xFFE04040),
+        ok = Color(0xFF2E8B40),
+        run = Color(0xFF5B7CE0),
+        runEnd = Color(0xFF2F68D8),
+        onAccent = Color.White,
+        onRun = Color.White,
+        classicUi = true,
+    )
+
+    /** Classic Darcula palette (pre-Studio Bento). */
+    val ClassicDark = PocketColors(
+        isDark = true,
+        bg = Color(0xFF171920),
+        edbg = Color(0xFF121318),
+        pn = Color(0xFF20222B),
+        pn2 = Color(0xFF272A34),
+        ln = Color(0xFF343743),
+        ln2 = Color(0xFF3D4150),
+        fg = Color(0xFFE4E6EB),
+        dm = Color(0xFF9DA0A8),
+        ac = Color(0xFF6C9CFF),
+        sel = Color(0xFF2C3350),
+        sel2 = Color(0xFF3A4160),
+        sel3 = Color(0xFF484F70),
+        esel = Color(0xFF2D3A5E),
+        cl = Color(0xFF1D202B),
+        gu = Color(0xFF7A7D8A),
+        kw = Color(0xFF8AB4FF),
+        st = Color(0xFF7FC960),
+        nu = Color(0xFF44C8FF),
+        co = Color(0xFF8B8F9A),
+        fn = Color(0xFF7CC8FF),
+        tg = Color(0xFF9BB8FF),
+        pr = Color(0xFFD08FFF),
+        danger = Color(0xFFF2C94C),
+        ok = Color(0xFF7FC960),
+        run = Color(0xFF6D4CE8),
+        runEnd = Color(0xFF2F68D8),
+        onAccent = Color.White,
+        onRun = Color.White,
+        classicUi = true,
+    )
+
+    fun forMode(
+        mode: ThemeMode,
+        custom: CustomThemeConfig = CustomThemeConfig(),
+        classicUi: Boolean = false,
+    ): PocketColors {
+        val base = when {
+            classicUi && mode == ThemeMode.LIGHT -> ClassicLight
+            classicUi -> ClassicDark
+            mode == ThemeMode.LIGHT -> Light
+            else -> Dark
+        }
         if (!custom.hasOverrides) return base
         val bgArgb = CustomThemeLogic.parseHexArgb(custom.backgroundHex) ?: base.bg.toArgb()
         val pnArgb = CustomThemeLogic.parseHexArgb(custom.surfaceHex) ?: base.pn.toArgb()
@@ -316,9 +394,10 @@ fun PocketTheme(
     mode: ThemeMode,
     largeText: Boolean = false,
     customTheme: CustomThemeConfig = CustomThemeConfig(),
+    classicUi: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val colors = PocketPalette.forMode(mode, customTheme)
+    val colors = PocketPalette.forMode(mode, customTheme, classicUi)
     val colorScheme = colors.toColorScheme()
     val view = LocalView.current
     val density = LocalDensity.current
