@@ -39,6 +39,30 @@ object AdPassPolicy {
     }
 }
 
+/**
+ * Pure JVM-testable CodeCoins ledger math stored in exact tenths (10 = 1.0 CodeCoin)
+ * so balances like 10.0 -> 9.5 -> 9.0 never suffer floating-point drift.
+ */
+object CodeCoinPolicy {
+    const val INITIAL_TENTHS: Int = 100        // 10.0 CodeCoins on first install
+    const val OPEN_FOLDER_COST_TENTHS: Int = 5 // 0.5 CodeCoins per folder open
+    const val REWARD_AD_GRANT_TENTHS: Int = 20 // +2.0 CodeCoins per Rewarded Ad
+    const val MAX_TENTHS: Int = 999_990        // 99999.0 ceiling to avoid overflow
+
+    fun canAffordFolderOpen(tenths: Int): Boolean = tenths >= OPEN_FOLDER_COST_TENTHS
+
+    fun spendForFolderOpen(tenths: Int): Int? =
+        if (tenths >= OPEN_FOLDER_COST_TENTHS) tenths - OPEN_FOLDER_COST_TENTHS else null
+
+    fun addReward(tenths: Int): Int =
+        (tenths.coerceAtLeast(0) + REWARD_AD_GRANT_TENTHS).coerceAtMost(MAX_TENTHS)
+
+    fun format(tenths: Int): String {
+        val safe = tenths.coerceAtLeast(0)
+        return "${safe / 10}.${safe % 10}"
+    }
+}
+
 enum class AdPassFeature(val title: String, val description: String) {
     SWING_EXPORT(
         title = "Export Swing Java code",
@@ -54,17 +78,24 @@ data class AdUiState(
     val passExpiresAtMs: Long = 0L,
     val passActive: Boolean = false,
     val passRemainingLabel: String = "",
+    val codeCoinsTenths: Int = CodeCoinPolicy.INITIAL_TENTHS,
+    val coinPromptOpen: Boolean = false,
+    val coinPromptNeedsFolder: Boolean = false,
+    val coinPromptError: String? = null,
     val interstitialReady: Boolean = false,
     val rewardedReady: Boolean = false,
     val loadingAd: Boolean = false,
     val promptFeature: AdPassFeature? = null,
     val promptError: String? = null,
-)
+) {
+    val codeCoinsLabel: String get() = CodeCoinPolicy.format(codeCoinsTenths)
+}
 
 /**
- * Thin Start.io (StartApp) controller for PocketIDE's two placements:
+ * Thin Start.io (StartApp) controller for PocketIDE's placements:
  * 1. Closeable Interstitial before downloading an app update (always falls through if unavailable).
  * 2. Optional Rewarded Video granting a 24-hour pass for Swing Java Export & Wi-Fi QR Share.
+ * 3. CodeCoins wallet (10.0 starter, -0.5 per folder open, +2.0 per Rewarded Video).
  */
 class AdManager(private val appContext: Context) {
 
@@ -86,14 +117,24 @@ class AdManager(private val appContext: Context) {
     private val _state = MutableStateFlow(buildInitialState())
     val state: StateFlow<AdUiState> = _state.asStateFlow()
 
+    private fun readCoinsTenths(): Int {
+        if (!prefs.contains(KEY_CODE_COINS_TENTHS)) {
+            prefs.edit().putInt(KEY_CODE_COINS_TENTHS, CodeCoinPolicy.INITIAL_TENTHS).apply()
+            return CodeCoinPolicy.INITIAL_TENTHS
+        }
+        return prefs.getInt(KEY_CODE_COINS_TENTHS, CodeCoinPolicy.INITIAL_TENTHS).coerceAtLeast(0)
+    }
+
     private fun buildInitialState(): AdUiState {
         val now = System.currentTimeMillis()
         val exp = prefs.getLong(KEY_PASS_EXPIRES, 0L)
         val active = AdPassPolicy.isActive(exp, now)
+        val coins = readCoinsTenths()
         return AdUiState(
             passExpiresAtMs = if (active) exp else 0L,
             passActive = active,
             passRemainingLabel = if (active) AdPassPolicy.remainingLabel(exp, now) else "",
+            codeCoinsTenths = coins,
         )
     }
 
@@ -129,6 +170,31 @@ class AdManager(private val appContext: Context) {
     }
 
     fun isPassActive(): Boolean = refreshPassState()
+
+    fun canAffordFolderOpen(): Boolean = CodeCoinPolicy.canAffordFolderOpen(readCoinsTenths())
+
+    @Synchronized
+    fun spendFolderOpen(): Boolean {
+        val next = CodeCoinPolicy.spendForFolderOpen(readCoinsTenths()) ?: return false
+        prefs.edit().putInt(KEY_CODE_COINS_TENTHS, next).apply()
+        _state.update { it.copy(codeCoinsTenths = next) }
+        return true
+    }
+
+    @Synchronized
+    private fun grantCodeCoinReward(): String {
+        val next = CodeCoinPolicy.addReward(readCoinsTenths())
+        prefs.edit().putInt(KEY_CODE_COINS_TENTHS, next).apply()
+        _state.update {
+            it.copy(
+                codeCoinsTenths = next,
+                coinPromptOpen = false,
+                coinPromptNeedsFolder = false,
+                coinPromptError = null,
+            )
+        }
+        return CodeCoinPolicy.format(next)
+    }
 
     fun preloadInterstitial() {
         if (!sdkReady.get() || interstitialAd != null || loadingInterstitial) return
@@ -240,11 +306,7 @@ class AdManager(private val appContext: Context) {
         }
     }
 
-    /**
-     * Shows a Rewarded Video ad to grant the 24-hour pass. If no ad is cached yet, attempts
-     * a quick 5-second load; if offline or unavailable, notifies [onUnavailable] so the UI
-     * can offer a graceful offline fallback.
-     */
+    /** Shows a Rewarded Video ad to grant the 24-hour Feature Pass. */
     fun showRewardedPass(
         activity: Activity?,
         onUnlocked: () -> Unit,
@@ -255,6 +317,39 @@ class AdManager(private val appContext: Context) {
             onUnlocked()
             return
         }
+        showRewardedVideo(
+            activity = activity,
+            onReward = { grant24hPass() },
+            onAfterEarned = onUnlocked,
+            onDismissedWithoutReward = onDismissedWithoutReward,
+            onUnavailable = onUnavailable,
+        )
+    }
+
+    /** Shows a Rewarded Video ad to grant +2.0 CodeCoins. */
+    fun showRewardedCoins(
+        activity: Activity?,
+        onEarned: (String) -> Unit,
+        onDismissedWithoutReward: () -> Unit,
+        onUnavailable: (String) -> Unit,
+    ) {
+        var newBalance = _state.value.codeCoinsLabel
+        showRewardedVideo(
+            activity = activity,
+            onReward = { newBalance = grantCodeCoinReward() },
+            onAfterEarned = { onEarned(newBalance) },
+            onDismissedWithoutReward = onDismissedWithoutReward,
+            onUnavailable = onUnavailable,
+        )
+    }
+
+    private fun showRewardedVideo(
+        activity: Activity?,
+        onReward: () -> Unit,
+        onAfterEarned: () -> Unit,
+        onDismissedWithoutReward: () -> Unit,
+        onUnavailable: (String) -> Unit,
+    ) {
         if (!sdkReady.get()) {
             onUnavailable("No ad available right now (you may be offline).")
             return
@@ -265,7 +360,7 @@ class AdManager(private val appContext: Context) {
         }
         val cached = rewardedAd
         if (cached != null) {
-            presentRewarded(cached, onUnlocked, onDismissedWithoutReward, onUnavailable)
+            presentRewarded(cached, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
             return
         }
         val settled = AtomicBoolean(false)
@@ -281,7 +376,7 @@ class AdManager(private val appContext: Context) {
                 mainHandler.removeCallbacks(timeout)
                 if (!settled.compareAndSet(false, true)) return@preloadRewarded
                 if (loaded != null && !activity.isFinishing) {
-                    presentRewarded(loaded, onUnlocked, onDismissedWithoutReward, onUnavailable)
+                    presentRewarded(loaded, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
                 } else {
                     onUnavailable("No ad available right now (you may be offline).")
                 }
@@ -291,7 +386,8 @@ class AdManager(private val appContext: Context) {
 
     private fun presentRewarded(
         ad: StartAppAd,
-        onUnlocked: () -> Unit,
+        onReward: () -> Unit,
+        onAfterEarned: () -> Unit,
         onDismissedWithoutReward: () -> Unit,
         onUnavailable: (String) -> Unit,
     ) {
@@ -301,8 +397,9 @@ class AdManager(private val appContext: Context) {
         val finished = AtomicBoolean(false)
         mainHandler.post {
             ad.setVideoListener {
-                earned.set(true)
-                grant24hPass()
+                if (earned.compareAndSet(false, true)) {
+                    onReward()
+                }
             }
             val shown = runCatching {
                 ad.showAd(
@@ -310,7 +407,7 @@ class AdManager(private val appContext: Context) {
                         override fun adHidden(hidden: Ad) {
                             preloadRewarded()
                             if (!finished.compareAndSet(false, true)) return
-                            if (earned.get()) onUnlocked() else onDismissedWithoutReward()
+                            if (earned.get()) onAfterEarned() else onDismissedWithoutReward()
                         }
 
                         override fun adDisplayed(displayed: Ad) = Unit
@@ -361,9 +458,36 @@ class AdManager(private val appContext: Context) {
         _state.update { it.copy(promptFeature = null, promptError = null, loadingAd = false) }
     }
 
+    fun openCoinPrompt(needsForFolder: Boolean) {
+        preloadRewarded()
+        _state.update {
+            it.copy(
+                coinPromptOpen = true,
+                coinPromptNeedsFolder = needsForFolder,
+                coinPromptError = null,
+            )
+        }
+    }
+
+    fun setCoinPromptError(message: String?) {
+        _state.update { it.copy(coinPromptError = message) }
+    }
+
+    fun dismissCoinPrompt() {
+        _state.update {
+            it.copy(
+                coinPromptOpen = false,
+                coinPromptNeedsFolder = false,
+                coinPromptError = null,
+                loadingAd = false,
+            )
+        }
+    }
+
     companion object {
         private const val PREFS_NAME = "pocket_ads"
         private const val KEY_PASS_EXPIRES = "pass_expires_at"
+        private const val KEY_CODE_COINS_TENTHS = "code_coins_tenths"
         private const val ON_DEMAND_TIMEOUT_MS = 5_000L
     }
 }

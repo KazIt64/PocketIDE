@@ -31,4 +31,30 @@ class AdPassPolicyTest {
         assertEquals("24h left", AdPassPolicy.remainingLabel(now + AdPassPolicy.PASS_DURATION_MS, now))
         assertEquals("2h 15m left", AdPassPolicy.remainingLabel(now + (2L * 60L + 15L) * 60_000L, now))
     }
+
+    @Test
+    fun codeCoinsStartAtTenDeductHalfPerFolderAndGrantTwoPerAd() {
+        assertEquals("10.0", CodeCoinPolicy.format(CodeCoinPolicy.INITIAL_TENTHS))
+        assertTrue(CodeCoinPolicy.canAffordFolderOpen(CodeCoinPolicy.INITIAL_TENTHS))
+
+        var balance = CodeCoinPolicy.INITIAL_TENTHS
+        balance = CodeCoinPolicy.spendForFolderOpen(balance)!!
+        assertEquals(95, balance)
+        assertEquals("9.5", CodeCoinPolicy.format(balance))
+
+        // Drain the remaining 19 opens to 0.0
+        repeat(19) {
+            balance = CodeCoinPolicy.spendForFolderOpen(balance)!!
+        }
+        assertEquals(0, balance)
+        assertEquals("0.0", CodeCoinPolicy.format(balance))
+        assertFalse(CodeCoinPolicy.canAffordFolderOpen(balance))
+        assertEquals(null, CodeCoinPolicy.spendForFolderOpen(balance))
+
+        // Rewarded ad grants +2.0 CodeCoins
+        balance = CodeCoinPolicy.addReward(balance)
+        assertEquals(20, balance)
+        assertEquals("2.0", CodeCoinPolicy.format(balance))
+        assertTrue(CodeCoinPolicy.canAffordFolderOpen(balance))
+    }
 }

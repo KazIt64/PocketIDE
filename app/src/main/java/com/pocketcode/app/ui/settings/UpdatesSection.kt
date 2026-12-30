@@ -168,6 +168,48 @@ fun UpdatesSection(vm: MainViewModel, state: MainUiState) {
             }
         }
 
+        // CodeCoins wallet card
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.bg)
+                .border(1.dp, colors.ln, RoundedCornerShape(10.dp))
+                .padding(12.dp),
+        ) {
+            val ads = state.ads
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "CodeCoins",
+                        color = colors.fg,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "${ads.codeCoinsLabel} CC",
+                        color = colors.run,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Text(
+                    text = "Every install starts with 10.0 CodeCoins. Opening a folder uses 0.5 CodeCoins; watch 1 short ad to earn +2.0 CodeCoins.",
+                    color = colors.dm,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                PocketButton(
+                    text = "Earn +2.0 CodeCoins (Watch ad)",
+                    onClick = { vm.openCodeCoinsPrompt() },
+                    leadingIcon = PocketIcons.Play,
+                    height = 40.dp,
+                )
+            }
+        }
+
         // 24-hour Rewarded Pass status card
         Box(
             modifier = Modifier

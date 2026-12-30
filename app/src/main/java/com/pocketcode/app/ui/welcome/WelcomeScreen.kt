@@ -66,6 +66,7 @@ fun WelcomeScreen(
     onOpenShortcuts: () -> Unit,
     onToggleTheme: () -> Unit,
     onNewProject: () -> Unit,
+    onOpenCodeCoins: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalPocketColors.current
@@ -81,6 +82,7 @@ fun WelcomeScreen(
             onOpenShortcuts = onOpenShortcuts,
             onToggleTheme = onToggleTheme,
             onNewProject = onNewProject,
+            onOpenCodeCoins = onOpenCodeCoins,
             modifier = modifier,
         )
         return
@@ -145,6 +147,10 @@ fun WelcomeScreen(
                             )
                         }
                     }
+                    CodeCoinsPill(
+                        balance = state.ads.codeCoinsLabel,
+                        onClick = onOpenCodeCoins,
+                    )
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
@@ -556,6 +562,7 @@ private fun ClassicWelcomeScreen(
     onOpenShortcuts: () -> Unit,
     onToggleTheme: () -> Unit,
     onNewProject: () -> Unit,
+    onOpenCodeCoins: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalPocketColors.current
@@ -577,11 +584,18 @@ private fun ClassicWelcomeScreen(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                PocketIconButton(PocketIcons.Theme, "Switch theme", onToggleTheme)
-                PocketIconButton(PocketIcons.Keyboard, "Shortcuts", onOpenShortcuts)
-                PocketIconButton(PocketIcons.Gear, "Settings", onOpenSettings)
+                CodeCoinsPill(
+                    balance = state.ads.codeCoinsLabel,
+                    onClick = onOpenCodeCoins,
+                )
+                Row {
+                    PocketIconButton(PocketIcons.Theme, "Switch theme", onToggleTheme)
+                    PocketIconButton(PocketIcons.Keyboard, "Shortcuts", onOpenShortcuts)
+                    PocketIconButton(PocketIcons.Gear, "Settings", onOpenSettings)
+                }
             }
 
             Spacer(Modifier.size(8.dp))
@@ -902,5 +916,39 @@ private fun ClassicQuickCard(item: ClassicQuickItem) {
                 fontWeight = FontWeight.SemiBold,
             )
         }
+    }
+}
+
+@Composable
+private fun CodeCoinsPill(
+    balance: String,
+    onClick: () -> Unit,
+) {
+    val colors = LocalPocketColors.current
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .heightIn(min = 40.dp)
+            .clip(shape)
+            .background(colors.pn)
+            .border(1.dp, colors.ln, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(
+            imageVector = PocketIcons.Star,
+            contentDescription = "CodeCoins balance",
+            tint = colors.run,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = balance,
+            color = colors.fg,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
     }
 }

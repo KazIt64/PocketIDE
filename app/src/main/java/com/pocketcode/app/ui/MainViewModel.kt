@@ -151,6 +151,7 @@ class MainViewModel(
     private var pendingNewProjectName: String? = null
     private var pendingNewProjectTemplateId: String = "html"
     private var pendingPassAction: (() -> Unit)? = null
+    private var pendingCoinAction: (() -> Unit)? = null
 
     private val completionManager = CompletionManager()
 
@@ -438,6 +439,10 @@ class MainViewModel(
 
     fun handleEscape(): Boolean {
         val s = _state.value
+        if (s.ads.coinPromptOpen) {
+            dismissCodeCoinsPrompt()
+            return true
+        }
         if (s.ads.promptFeature != null) {
             dismissAdPassPrompt()
             return true
@@ -872,6 +877,11 @@ class MainViewModel(
     // --- Project / Folder Picker ---
 
     fun requestOpenFolderPicker() {
+        if (!adManager.canAffordFolderOpen()) {
+            pendingCoinAction = { folderPickerRequests.tryEmit(Unit) }
+            adManager.openCoinPrompt(needsForFolder = true)
+            return
+        }
         folderPickerRequests.tryEmit(Unit)
     }
 
@@ -888,6 +898,11 @@ class MainViewModel(
     }
 
     fun openProject(uri: Uri) {
+        if (!adManager.canAffordFolderOpen()) {
+            pendingCoinAction = { openProject(uri) }
+            adManager.openCoinPrompt(needsForFolder = true)
+            return
+        }
         pendingNewProjectName = null
         viewModelScope.launch {
             _state.update { it.copy(loadingProject = true, message = null) }
@@ -901,6 +916,7 @@ class MainViewModel(
             syncer.detach()
             val result = repo.openProject(uri)
             if (result.isSuccess) {
+                adManager.spendFolderOpen()
                 val opened = result.getOrThrow()
                 syncer.attach(WorkspaceSyncer.ProjectRef(opened.projectId, opened.uri, opened.name))
                 conflictFingerprint = null
@@ -1048,6 +1064,11 @@ class MainViewModel(
     }
 
     fun openNewProjectDialog() {
+        if (!adManager.canAffordFolderOpen()) {
+            pendingCoinAction = { openNewProjectDialog() }
+            adManager.openCoinPrompt(needsForFolder = true)
+            return
+        }
         _state.update { it.copy(overlay = Overlay.Input(action = InputAction.NewProject, title = "New project from template", initial = "", hint = "Project name, e.g. my-website")) }
     }
 
@@ -1126,6 +1147,7 @@ class MainViewModel(
                 showMessage(error)
                 return@launch
             }
+            adManager.spendFolderOpen()
             syncer.attach(WorkspaceSyncer.ProjectRef(base.projectId, base.uri, base.name))
             conflictFingerprint = null
             dismissedRemote.clear()
@@ -4650,5 +4672,35 @@ class MainViewModel(
     fun dismissAdPassPrompt() {
         pendingPassAction = null
         adManager.dismissPassPrompt()
+    }
+
+    // --- CodeCoins ---
+
+    fun openCodeCoinsPrompt() {
+        pendingCoinAction = null
+        adManager.openCoinPrompt(needsForFolder = false)
+    }
+
+    fun watchAdForCodeCoins(activity: Activity?) {
+        adManager.showRewardedCoins(
+            activity = activity,
+            onEarned = { newBalance ->
+                val action = pendingCoinAction
+                pendingCoinAction = null
+                showMessage("+2.0 CodeCoins earned! Balance: $newBalance")
+                action?.invoke()
+            },
+            onDismissedWithoutReward = {
+                adManager.setCoinPromptError("Watch the full short ad to earn +2.0 CodeCoins.")
+            },
+            onUnavailable = { msg ->
+                adManager.setCoinPromptError(msg)
+            },
+        )
+    }
+
+    fun dismissCodeCoinsPrompt() {
+        pendingCoinAction = null
+        adManager.dismissCoinPrompt()
     }
 }

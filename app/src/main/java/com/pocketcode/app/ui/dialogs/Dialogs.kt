@@ -765,3 +765,111 @@ fun AdPassDialog(vm: MainViewModel, state: MainUiState) {
         }
     }
 }
+
+/** CodeCoins wallet & earn prompt: 10.0 starter, -0.5 per folder open, +2.0 per Rewarded Ad. */
+@Composable
+fun CodeCoinsDialog(vm: MainViewModel, state: MainUiState) {
+    if (!state.ads.coinPromptOpen) return
+    val colors = LocalPocketColors.current
+    val context = LocalContext.current
+    val ads = state.ads
+    val loading = ads.loadingAd
+    val error = ads.coinPromptError
+    OverlayFrame(
+        title = if (ads.coinPromptNeedsFolder) "Not enough CodeCoins" else "CodeCoins",
+        onClose = { vm.dismissCodeCoinsPrompt() },
+        maxWidth = 460.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val cardShape = RoundedCornerShape(12.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(colors.bg)
+                    .border(1.dp, colors.ln, cardShape)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = PocketIcons.Star,
+                    contentDescription = null,
+                    tint = colors.run,
+                    modifier = Modifier.size(22.dp),
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "${ads.codeCoinsLabel} CodeCoins",
+                        color = colors.fg,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Opening a folder uses 0.5 CodeCoins",
+                        color = colors.dm,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            Text(
+                text = if (ads.coinPromptNeedsFolder) {
+                    "You need at least 0.5 CodeCoins to open a folder. Watch 1 short ad to earn +2.0 CodeCoins and continue."
+                } else {
+                    "Every install starts with 10.0 CodeCoins. Watch 1 short ad anytime to add +2.0 CodeCoins to your balance."
+                },
+                color = colors.fg,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (loading) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = colors.ac,
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = "Loading short ad…",
+                        color = colors.dm,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            if (!error.isNullOrBlank()) {
+                Text(
+                    text = error,
+                    color = colors.danger,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PocketButton(
+                    text = "Close",
+                    onClick = { vm.dismissCodeCoinsPrompt() },
+                    height = 42.dp,
+                )
+                Spacer(Modifier.weight(1f))
+                PocketButton(
+                    text = if (loading) "Loading…" else "Watch ad (+2.0)",
+                    onClick = { vm.watchAdForCodeCoins(context.findActivity()) },
+                    enabled = !loading,
+                    primary = true,
+                    height = 42.dp,
+                    leadingIcon = PocketIcons.Play,
+                )
+            }
+        }
+    }
+}

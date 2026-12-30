@@ -65,6 +65,7 @@ import com.pocketcode.app.ui.MainViewModel
 import com.pocketcode.app.ui.Overlay
 import com.pocketcode.app.ui.Panel
 import com.pocketcode.app.ui.dialogs.AdPassDialog
+import com.pocketcode.app.ui.dialogs.CodeCoinsDialog
 import com.pocketcode.app.ui.dialogs.ConfirmDeleteOverlay
 import com.pocketcode.app.ui.dialogs.ConflictDialog
 import com.pocketcode.app.ui.dialogs.ImportConflictDialog
@@ -165,7 +166,8 @@ fun PocketRoot(vm: MainViewModel) {
         }
     }
 
-    val consumesBack = state.ads.promptFeature != null ||
+    val consumesBack = state.ads.coinPromptOpen ||
+        state.ads.promptFeature != null ||
         state.importConflict != null ||
         state.onlineConsentPrompt ||
         state.overlay != null ||
@@ -209,6 +211,7 @@ fun PocketRoot(vm: MainViewModel) {
             OverlayHost(vm, state)
             if (state.onlineConsentPrompt) OnlineConsentDialog(vm, state)
             if (state.ads.promptFeature != null) AdPassDialog(vm, state)
+            if (state.ads.coinPromptOpen) CodeCoinsDialog(vm, state)
             ConflictDialog(vm, state)
             ImportConflictDialog(vm, state)
             CompletionOverlay(vm, state)
@@ -236,6 +239,7 @@ private fun WelcomePane(vm: MainViewModel, state: MainUiState) {
             onOpenShortcuts = { vm.openShortcuts() },
             onToggleTheme = { vm.toggleTheme() },
             onNewProject = { vm.openNewProjectDialog() },
+            onOpenCodeCoins = { vm.openCodeCoinsPrompt() },
             modifier = Modifier.weight(1f),
         )
     }
