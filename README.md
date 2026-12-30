@@ -74,7 +74,7 @@ Every language engine runs in its own isolated Android process, so tapping **Sto
 
 ## Privacy & Ads
 
-Your source code, projects, and terminal sessions **never leave your device** unless you explicitly enable the opt-in Online Runner. Coding in the editor is always ad-free; PocketIDE uses Start.io strictly for an update-download interstitial and an optional 24-hour Rewarded Pass (unlocking Swing `.java` export and Wi-Fi QR sharing). See [PRIVACY.md](PRIVACY.md) for full details.
+Your source code, projects, and terminal sessions **never leave your device** unless you explicitly enable the opt-in Online Runner. Coding in the editor is always ad-free; PocketIDE uses Start.io strictly for an update-download interstitial and optional Rewarded Videos (earning CodeCoins or unlocking the 24-hour Swing `.java` export & Wi-Fi QR sharing pass). See [PRIVACY.md](PRIVACY.md) for full details.
 
 ---
 

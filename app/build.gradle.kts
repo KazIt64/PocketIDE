@@ -32,8 +32,8 @@ android {
         applicationId = "com.pocketcode.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 26
-        versionName = "1.8.2"
+        versionCode = 27
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

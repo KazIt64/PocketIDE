@@ -168,30 +168,42 @@ jobs:
           APK_MB="$(awk -v b="$BYTES" 'BEGIN { printf "%.1f", b / 1000000 }')"
           ls -lh "$APK"
           cat > release-notes.md <<EOF
-          **Pocket Code v${VERSION}** (versionCode ${CODE}) · Android 7.0+ (ARM64, ARMv7, x86_64, x86) · APK ${APK_MB} MB
+          **PocketIDE v${VERSION}** (versionCode ${CODE}) · Android 7.0+ (ARM64, ARMv7, x86_64, x86) · APK ${APK_MB} MB
 
           > Supports both 64-bit and 32-bit Android devices (\`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`, \`x86\`) with 16 KB page-aligned 64-bit native libraries for Android 15+.
 
-          ### What's New
+          ### What's New in v${VERSION}
 
-          #### Friendlier Runtimes, Settings & Run Guidance
-          - Redesigned **Runtimes** screen with clear offline language badges, a guided 2-step Linux setup, and disk-space hints per language (C/C++, Rust, Go, PHP)
-          - Cleaner **Run online** section with a plain-English consent dialog and collapsible **Advanced server settings**
-          - Live runner status in **Settings** and collapsible per-file engine overrides to keep settings uncluttered
-          - Clearer **Run panel** guidance with one-tap **Install in Runtimes** and **Run online instead** actions
+          #### Brand-New Studio Bento UI & Classic UI Toggle
+          - Redesigned **Studio Bento** Dark and Light themes with modular Welcome dashboard, floating pill tabs, recessed editor & output panels, warm amber Run button, and a segmented bottom dock
+          - Added a **Classic UI** toggle in **Settings → Appearance** to switch back to the classic IntelliJ / Darcula layout and palette anytime without restarting
 
-          #### Included from v1.8.1
-          - Optional Alpine Linux runtime (C/C++, Rust, Go, PHP) and opt-in HTTPS Judge0 online runner
-          - Permanent PocketIDE release signing (users on v1.8.1+ can update directly inside the app)
-          - 16 KB page-aligned native libraries for Android 15+ devices
+          #### Custom Theme Studio
+          - Customize your own theme in **Settings → Customize theme colors…** with a live mini IDE preview, **8 one-tap presets** (*Dracula Violet*, *OLED Midnight*, *Tokyo Night*, and more), 6 color slots (*Accent*, *Run CTA*, *Frame*, *Cards*, *Editor*, *Syntax*), quick swatches, RGB sliders, hex codes, and live Sora editor sync
+
+          #### Live Web Preview & Java Swing Visual Designer
+          - Built-in local HTTP/WebSocket **Live Preview** server with live reload, device presets, console viewer, and opt-in Wi-Fi QR sharing
+          - Native **Java Swing Visual Designer** with drag-and-drop canvas, interactive preview, and two-way \`.form.json\` ↔ desktop \`.java\` conversion
+
+          #### Inline Terminal Input & Smoother Code Scrolling
+          - Type program input directly inline beside prompts inside the Output console across all interactive engines (Python, Java, JavaScript, Lua, and Alpine Linux)
+          - Fixed accidental **Project files** drawer opens while scrolling long code — opening by swipe now requires a deliberate left-edge horizontal swipe
+
+          #### Full 32-Bit & 64-Bit Support + Self-Healing Python Upgrade
+          - Added full 32-bit \`armeabi-v7a\` and \`x86\` support alongside 64-bit \`arm64-v8a\` and \`x86_64\` (including embedded **Python 3.11** and optional **Alpine Linux / proot** across all 4 ABIs)
+          - Automatic Chaquopy cache self-healing when upgrading from v1.8.x (Python 3.12 → 3.11)
+
+          #### CodeCoins & Start.io Support
+          - Every install starts with **10.0 CodeCoins** (\`-0.5\` to open a folder, \`-1.5\` to create a project from a template; watch 1 short Start.io Rewarded Ad anytime to earn \`+2.0\` CodeCoins)
+          - Switched from Google AdMob to **Start.io** (works cleanly on GitHub Releases without requiring Google Play Services)
 
           ### Updating from older versions
 
-          - **Already on v1.8.1:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over v1.8.1.
+          - **Already on v1.8.1 or v1.8.2:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over your existing copy.
           - **On v1.7.0 or v1.8.0:** Those earlier builds used temporary CI keys, so uninstall the older copy once before installing \`pocket-code-${TAG}.apk\`. Project files stay safe in device storage.
 
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
-          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.8.1...${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.8.2...${TAG}
           EOF
           if [ "${SIGNING_ENABLED:-false}" != "true" ]; then
             printf '\n> **Signing note:** This build used the temporary debug signing fallback (certificate SHA-256 `%s`). Future updates signed with a different key will require a one-time manual reinstall.\n' "$SIGNING_SHA256" >> release-notes.md
@@ -200,7 +212,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Pocket Code ${{ github.ref_name }}
+          name: PocketIDE ${{ github.ref_name }}
           body_path: release-notes.md
           files: dist/pocket-code-${{ github.ref_name }}.apk
           fail_on_unmatched_files: true
