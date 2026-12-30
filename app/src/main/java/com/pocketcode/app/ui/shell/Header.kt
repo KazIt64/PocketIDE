@@ -86,15 +86,15 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(24.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(colors.ac),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = PocketIcons.Folder,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = colors.onAccent,
                             modifier = Modifier.size(15.dp),
                         )
                     }
@@ -377,8 +377,8 @@ private fun HeaderRunButton(
     onClick: () -> Unit,
 ) {
     val colors = LocalPocketColors.current
-    val shape = RoundedCornerShape(10.dp)
-    val alpha = if (enabled) 1f else 0.4f
+    val shape = RoundedCornerShape(12.dp)
+    val contentTint = if (enabled) colors.onRun else colors.dm.copy(alpha = 0.5f)
     val background = if (enabled) {
         Brush.linearGradient(listOf(colors.run, colors.runEnd))
     } else {
@@ -393,21 +393,21 @@ private fun HeaderRunButton(
             .background(background)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Run" }
-            .padding(horizontal = if (compact) 0.dp else 13.dp),
+            .padding(horizontal = if (compact) 0.dp else 14.dp),
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = PocketIcons.Play,
             contentDescription = null,
-            tint = Color.White.copy(alpha = alpha),
+            tint = contentTint,
             modifier = Modifier.size(17.dp),
         )
         if (!compact) {
             Spacer(Modifier.width(6.dp))
             Text(
                 text = "Run",
-                color = Color.White.copy(alpha = alpha),
+                color = contentTint,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,

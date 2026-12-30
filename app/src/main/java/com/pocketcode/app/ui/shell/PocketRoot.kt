@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -334,7 +335,18 @@ private fun CompactContent(vm: MainViewModel, state: MainUiState, imeVisible: Bo
                 PocketTabs(vm, state)
                 PocketBreadcrumbs(vm, state)
             }
-            EditorPane(vm, state, Modifier.weight(1f).fillMaxWidth())
+            val wellShape = RoundedCornerShape(14.dp)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = if (imeVisible) 2.dp else 6.dp)
+                    .clip(wellShape)
+                    .background(colors.edbg)
+                    .border(1.dp, colors.ln, wellShape),
+            ) {
+                EditorPane(vm, state, Modifier.fillMaxSize())
+            }
         }
         PocketKeyBarColumn(vm, state, imeVisible)
         AnimatedVisibility(
@@ -373,7 +385,18 @@ private fun WideShell(vm: MainViewModel, state: MainUiState, imeVisible: Boolean
                     PocketTabs(vm, state)
                     PocketBreadcrumbs(vm, state)
                 }
-                EditorPane(vm, state, Modifier.weight(1f).fillMaxWidth())
+                val wellShape = RoundedCornerShape(14.dp)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .clip(wellShape)
+                        .background(colors.edbg)
+                        .border(1.dp, colors.ln, wellShape),
+                ) {
+                    EditorPane(vm, state, Modifier.fillMaxSize())
+                }
                 PocketKeyBarColumn(vm, state, imeVisible)
             }
         }
@@ -398,12 +421,12 @@ private fun CompactRunFab(onClick: () -> Unit) {
         Icon(
             imageVector = PocketIcons.Play,
             contentDescription = null,
-            tint = Color.White,
+            tint = colors.onRun,
             modifier = Modifier.size(19.dp),
         )
         Text(
             text = "Run",
-            color = Color.White,
+            color = colors.onRun,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
         )

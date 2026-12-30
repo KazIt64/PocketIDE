@@ -327,13 +327,13 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PocketToggleChip(
-                    label = "Darcula",
+                    label = "Studio Dark",
                     selected = s.theme == ThemeMode.DARCULA,
                     onClick = { vm.setTheme(ThemeMode.DARCULA) },
                     mono = false,
                 )
                 PocketToggleChip(
-                    label = "IntelliJ Light",
+                    label = "Studio Light",
                     selected = s.theme == ThemeMode.LIGHT,
                     onClick = { vm.setTheme(ThemeMode.LIGHT) },
                     mono = false,

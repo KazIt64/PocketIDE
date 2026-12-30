@@ -226,9 +226,17 @@ fun RunPanel(vm: MainViewModel, state: MainUiState) {
                     } else {
                         Modifier
                     }
-                    Column(Modifier.fillMaxSize()) {
+                    val wellShape = RoundedCornerShape(14.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .clip(wellShape)
+                            .background(colors.edbg)
+                            .border(1.dp, colors.ln, wellShape),
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 2.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(

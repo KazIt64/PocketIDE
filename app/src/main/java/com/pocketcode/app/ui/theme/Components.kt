@@ -101,7 +101,7 @@ fun PocketButton(
     }
     val contentColor = when {
         !enabled -> colors.dm.copy(alpha = 0.6f)
-        primary -> Color.White
+        primary -> colors.onAccent
         destructive -> colors.danger
         else -> colors.fg
     }
@@ -223,7 +223,7 @@ fun PocketSwitch(
         modifier = modifier,
         enabled = enabled,
         colors = SwitchDefaults.colors(
-            checkedThumbColor = Color.White,
+            checkedThumbColor = colors.onAccent,
             checkedTrackColor = colors.ac,
             checkedBorderColor = colors.ac,
             uncheckedThumbColor = colors.dm,
@@ -242,12 +242,12 @@ fun PocketToggleChip(
     mono: Boolean = true,
 ) {
     val colors = LocalPocketColors.current
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
             .heightIn(min = 40.dp)
             .clip(shape)
-            .background(if (selected) colors.ac else colors.bg)
+            .background(if (selected) colors.ac else colors.pn2)
             .border(1.dp, if (selected) colors.ac else colors.ln, shape)
             .clickable(role = Role.Checkbox, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -255,7 +255,7 @@ fun PocketToggleChip(
     ) {
         Text(
             text = label,
-            color = if (selected) Color.White else colors.fg,
+            color = if (selected) colors.onAccent else colors.fg,
             fontFamily = if (mono) LocalMonoFontFamily.current else PocketFonts.Inter,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Medium,

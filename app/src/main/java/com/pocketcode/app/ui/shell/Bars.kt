@@ -1,8 +1,10 @@
 package com.pocketcode.app.ui.shell
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -59,11 +61,13 @@ fun PocketTabs(vm: MainViewModel, state: MainUiState) {
             runCatching { listState.animateScrollToItem(index) }
         }
     }
-    Column(Modifier.fillMaxWidth().background(colors.pn)) {
+    Column(Modifier.fillMaxWidth().background(colors.bg)) {
         LazyRow(
             state = listState,
             modifier = Modifier.fillMaxWidth().height(TAB_HEIGHT),
-            contentPadding = PaddingValues(horizontal = 0.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             items(state.tabs, key = { it.path }) { tab ->
                 TabStripItem(
@@ -74,7 +78,6 @@ fun PocketTabs(vm: MainViewModel, state: MainUiState) {
                 )
             }
         }
-        HorizontalDividerLine()
     }
 }
 
@@ -86,61 +89,49 @@ private fun TabStripItem(
     onClose: () -> Unit,
 ) {
     val colors = LocalPocketColors.current
-    val background = if (active) colors.bg else colors.pn
-    Box(
+    val shape = RoundedCornerShape(10.dp)
+    Row(
         modifier = Modifier
             .fillMaxHeight()
-            .background(background),
+            .clip(shape)
+            .background(if (active) colors.pn else Color.Transparent)
+            .then(if (active) Modifier.border(1.dp, colors.ln, shape) else Modifier)
+            .clickable(role = Role.Tab, onClick = onSelect)
+            .padding(start = 10.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxHeight()
-                .clickable(role = Role.Tab, onClick = onSelect)
-                .padding(start = 12.dp, end = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (tab.dirty) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(colors.ac),
-                )
-                Spacer(Modifier.width(6.dp))
-            }
-            Text(
-                text = tab.name,
-                color = if (active) colors.fg else colors.dm,
-                fontFamily = PocketFonts.Inter,
-                fontSize = 12.5.sp,
-                fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        if (active || tab.dirty) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (tab.dirty) colors.run else colors.ac),
             )
-            Spacer(Modifier.width(2.dp))
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable(role = Role.Button, onClick = onClose)
-                    .semantics { contentDescription = "Close ${tab.name}" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = PocketIcons.Close,
-                    contentDescription = null,
-                    tint = colors.dm,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
+            Spacer(Modifier.width(6.dp))
         }
-        if (active) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(colors.ac),
+        Text(
+            text = tab.name,
+            color = if (active) colors.fg else colors.dm,
+            fontFamily = PocketFonts.Inter,
+            fontSize = 12.5.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(2.dp))
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(role = Role.Button, onClick = onClose)
+                .semantics { contentDescription = "Close ${tab.name}" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = PocketIcons.Close,
+                contentDescription = null,
+                tint = colors.dm,
+                modifier = Modifier.size(13.dp),
             )
         }
     }
