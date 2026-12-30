@@ -146,7 +146,7 @@ class LinuxEnvManager(context: Context) {
 
     fun installOrUpdate() {
         if (!LinuxInstallation.isSupported(appContext)) {
-            setError("The Linux runtime isn't supported on this device (requires arm64-v8a or x86_64).")
+            setError("The Linux runtime isn't supported on this device architecture.")
             return
         }
         if (activeJob?.isActive == true) return
@@ -165,7 +165,7 @@ class LinuxEnvManager(context: Context) {
 
     fun repairRuntime() {
         if (!LinuxInstallation.isSupported(appContext)) {
-            setError("The Linux runtime isn't supported on this device (requires arm64-v8a or x86_64).")
+            setError("The Linux runtime isn't supported on this device architecture.")
             return
         }
         if (activeJob?.isActive == true) return

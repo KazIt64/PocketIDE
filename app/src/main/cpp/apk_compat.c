@@ -26,6 +26,14 @@
  *       -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
  *       -Wl,-soname,libpocket_apk_compat.so \
  *       -o libpocket_apk_compat.so apk_compat.c              # arm64-v8a
+ *   zig cc -target arm-linux-musleabihf -mcpu=generic+v7a -marm -shared -fPIC \
+ *       -nostdlib -Os -fno-stack-protector -fno-builtin -Wl,-z,noexecstack \
+ *       -Wl,-soname,libpocket_apk_compat.so \
+ *       -o libpocket_apk_compat.so apk_compat.c              # armeabi-v7a
+ *   zig cc -target x86-linux-musl -mcpu=i586 -shared -fPIC -nostdlib -Os \
+ *       -fno-stack-protector -fno-builtin -Wl,-z,noexecstack \
+ *       -Wl,-soname,libpocket_apk_compat.so \
+ *       -o libpocket_apk_compat.so apk_compat.c              # x86
  */
 
 #if defined(__x86_64__)
@@ -47,6 +55,26 @@
 #define SYS_openat 56
 #define SYS_unlinkat 35
 #define SYS_linkat 37
+#define STAT_MODE_OFFSET 16
+#elif defined(__arm__)
+#define SYS_read 3
+#define SYS_write 4
+#define SYS_close 6
+#define SYS_fstat 197 /* fstat64 */
+#define SYS_fchmod 94
+#define SYS_openat 322
+#define SYS_unlinkat 328
+#define SYS_linkat 330
+#define STAT_MODE_OFFSET 16
+#elif defined(__i386__)
+#define SYS_read 3
+#define SYS_write 4
+#define SYS_close 6
+#define SYS_fstat 197 /* fstat64 */
+#define SYS_fchmod 94
+#define SYS_openat 295
+#define SYS_unlinkat 301
+#define SYS_linkat 303
 #define STAT_MODE_OFFSET 16
 #else
 #error "unsupported architecture"
@@ -119,7 +147,7 @@ static long raw5(long n, long a, long b, long c, long d, long e) {
                      : : "rcx", "r9", "r11", "memory");
     return rax;
 }
-#else
+#elif defined(__aarch64__)
 __attribute__((noinline))
 static long raw1(long n, long a) {
     register long x0 __asm__("x0") = a;
@@ -165,6 +193,129 @@ static long raw5(long n, long a, long b, long c, long d, long e) {
     __asm__ volatile("svc 0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), "+r"(x4)
                      : "r"(x8) : "memory");
     return x0;
+}
+#elif defined(__arm__)
+__attribute__((noinline))
+static long raw1(long n, long a) {
+    register long r0 __asm__("r0") = a;
+    register long r7 __asm__("r7") = n;
+    __asm__ volatile("svc 0" : "+r"(r0) : "r"(r7) : "memory");
+    return r0;
+}
+__attribute__((noinline))
+static long raw2(long n, long a, long b) {
+    register long r0 __asm__("r0") = a;
+    register long r1 __asm__("r1") = b;
+    register long r7 __asm__("r7") = n;
+    __asm__ volatile("svc 0" : "+r"(r0), "+r"(r1) : "r"(r7) : "memory");
+    return r0;
+}
+__attribute__((noinline))
+static long raw3(long n, long a, long b, long c) {
+    register long r0 __asm__("r0") = a;
+    register long r1 __asm__("r1") = b;
+    register long r2 __asm__("r2") = c;
+    register long r7 __asm__("r7") = n;
+    __asm__ volatile("svc 0" : "+r"(r0), "+r"(r1), "+r"(r2) : "r"(r7) : "memory");
+    return r0;
+}
+__attribute__((noinline))
+static long raw4(long n, long a, long b, long c, long d) {
+    register long r0 __asm__("r0") = a;
+    register long r1 __asm__("r1") = b;
+    register long r2 __asm__("r2") = c;
+    register long r3 __asm__("r3") = d;
+    register long r7 __asm__("r7") = n;
+    __asm__ volatile("svc 0" : "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3) : "r"(r7) : "memory");
+    return r0;
+}
+__attribute__((noinline))
+static long raw5(long n, long a, long b, long c, long d, long e) {
+    register long r0 __asm__("r0") = a;
+    register long r1 __asm__("r1") = b;
+    register long r2 __asm__("r2") = c;
+    register long r3 __asm__("r3") = d;
+    register long r4 __asm__("r4") = e;
+    register long r7 __asm__("r7") = n;
+    __asm__ volatile("svc 0" : "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3), "+r"(r4)
+                     : "r"(r7) : "memory");
+    return r0;
+}
+#elif defined(__i386__)
+__attribute__((noinline))
+static long raw1(long n, long a) {
+    long pair[2] = { n, a };
+    long ret;
+    __asm__ volatile(
+        "pushl %%ebx\n\t"
+        "movl 4(%%eax), %%ebx\n\t"
+        "movl 0(%%eax), %%eax\n\t"
+        "int $0x80\n\t"
+        "popl %%ebx"
+        : "=a"(ret)
+        : "0"(pair)
+        : "memory");
+    return ret;
+}
+__attribute__((noinline))
+static long raw2(long n, long a, long b) {
+    long pair[2] = { n, a };
+    long ret;
+    __asm__ volatile(
+        "pushl %%ebx\n\t"
+        "movl 4(%%eax), %%ebx\n\t"
+        "movl 0(%%eax), %%eax\n\t"
+        "int $0x80\n\t"
+        "popl %%ebx"
+        : "=a"(ret), "+c"(b)
+        : "0"(pair)
+        : "memory");
+    return ret;
+}
+__attribute__((noinline))
+static long raw3(long n, long a, long b, long c) {
+    long pair[2] = { n, a };
+    long ret;
+    __asm__ volatile(
+        "pushl %%ebx\n\t"
+        "movl 4(%%eax), %%ebx\n\t"
+        "movl 0(%%eax), %%eax\n\t"
+        "int $0x80\n\t"
+        "popl %%ebx"
+        : "=a"(ret), "+c"(b), "+d"(c)
+        : "0"(pair)
+        : "memory");
+    return ret;
+}
+__attribute__((noinline))
+static long raw4(long n, long a, long b, long c, long d) {
+    long pair[2] = { n, a };
+    long ret;
+    __asm__ volatile(
+        "pushl %%ebx\n\t"
+        "movl 4(%%eax), %%ebx\n\t"
+        "movl 0(%%eax), %%eax\n\t"
+        "int $0x80\n\t"
+        "popl %%ebx"
+        : "=a"(ret), "+c"(b), "+d"(c), "+S"(d)
+        : "0"(pair)
+        : "memory");
+    return ret;
+}
+__attribute__((noinline))
+static long raw5(long n, long a, long b, long c, long d, long e) {
+    long pair[2] = { n, a };
+    long ret;
+    __asm__ volatile(
+        "pushl %%ebx\n\t"
+        "movl 4(%%eax), %%ebx\n\t"
+        "movl 0(%%eax), %%eax\n\t"
+        "int $0x80\n\t"
+        "popl %%ebx"
+        : "=a"(ret), "+c"(b), "+d"(c), "+S"(d), "+D"(e)
+        : "0"(pair)
+        : "memory");
+    return ret;
 }
 #endif
 

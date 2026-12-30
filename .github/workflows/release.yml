@@ -111,14 +111,14 @@ jobs:
                           aligns.append(struct.unpack_from("<Q", data, off + 48)[0])
                   if not aligns or min(aligns) < 0x4000:
                       bad.append((name, [hex(a) for a in aligns]))
-          if not {"arm64-v8a", "x86_64"}.issubset(abis):
+          if not {"arm64-v8a", "armeabi-v7a", "x86_64", "x86"}.issubset(abis):
               print(f"::error::APK is missing a supported ABI: found {sorted(abis)}")
               sys.exit(1)
           if bad:
               for name, aligns in bad:
                   print(f"::error::{name} is not 16 KB page aligned: {aligns}")
               sys.exit(1)
-          print("Both supported ABIs present; all native libraries are 16 KB page aligned.")
+          print("All 4 supported ABIs present; all 64-bit native libraries are 16 KB page aligned.")
           PY
           ZIPALIGN="$(ls -1 "$ANDROID_HOME"/build-tools/*/zipalign | sort -V | tail -n 1)"
           "$ZIPALIGN" -c -P 16 4 app/build/outputs/apk/release/app-release.apk
@@ -170,9 +170,9 @@ jobs:
           APK_MB="$(awk -v b="$BYTES" 'BEGIN { printf "%.1f", b / 1000000 }')"
           ls -lh "$APK"
           cat > release-notes.md <<EOF
-          **Pocket Code v${VERSION}** (versionCode ${CODE}) · Android 7.0+ (64-bit ARM64/x86_64) · APK ${APK_MB} MB
+          **Pocket Code v${VERSION}** (versionCode ${CODE}) · Android 7.0+ (ARM64, ARMv7, x86_64, x86) · APK ${APK_MB} MB
 
-          > Requires a 64-bit Android device (\`arm64-v8a\` or \`x86_64\`). The embedded Python runtime does not support 32-bit devices.
+          > Supports both 64-bit and 32-bit Android devices (\`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`, \`x86\`) with 16 KB page-aligned 64-bit native libraries for Android 15+.
 
           ### What's New
 

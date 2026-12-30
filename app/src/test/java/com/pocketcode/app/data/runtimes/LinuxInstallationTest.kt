@@ -106,4 +106,23 @@ class LinuxInstallationTest {
         assertNull(fs.resolve("usr/bin/empty"))
         assertNull(fs.resolve("usr/bin/dangling"))
     }
+
+    @Test
+    fun mapsAllFourAndroidAbisToAlpineArchitectures() {
+        assertEquals(RootfsCatalog.ARCH_ARM64, RootfsCatalog.archForAbis(listOf("arm64-v8a", "armeabi-v7a")))
+        assertEquals(RootfsCatalog.ARCH_ARMV7, RootfsCatalog.archForAbis(listOf("armeabi-v7a", "armeabi")))
+        assertEquals(RootfsCatalog.ARCH_X86_64, RootfsCatalog.archForAbis(listOf("x86_64", "x86")))
+        assertEquals(RootfsCatalog.ARCH_X86, RootfsCatalog.archForAbis(listOf("x86")))
+        assertNull(RootfsCatalog.archForAbis(listOf("mips")))
+
+        for (arch in listOf(
+            RootfsCatalog.ARCH_ARM64,
+            RootfsCatalog.ARCH_ARMV7,
+            RootfsCatalog.ARCH_X86_64,
+            RootfsCatalog.ARCH_X86,
+        )) {
+            assertEquals(true, RootfsCatalog.alpine.supportsArch(arch))
+            assertEquals(64, RootfsCatalog.alpine.sha256For(arch)?.length)
+        }
+    }
 }

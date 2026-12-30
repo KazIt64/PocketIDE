@@ -20,7 +20,7 @@
 
 PocketIDE turns your Android device into a real, fast, desktop-grade pocket IDE. Write code with syntax highlighting, run real compilers and interpreters offline, type directly into an interactive console, preview websites with live reload, and visually build Java Swing desktop apps — all in one lightweight native app.
 
-- **Works right out of the box** — Run **Python 3.12**, **Java**, **JavaScript**, **Lua**, and **SQLite** immediately with zero extra downloads and zero internet.
+- **Works right out of the box** — Run **Python 3.11**, **Java**, **JavaScript**, **Lua**, and **SQLite** immediately with zero extra downloads and zero internet.
 - **No accounts, no code tracking, no editor banner ads** — Your files stay on your device, and coding stays 100% distraction-free.
 - **Built for phones, tablets & foldables** — Adapts from compact phone sheets to side-by-side split views with full hardware keyboard shortcuts.
 
@@ -33,7 +33,7 @@ Every language engine runs in its own isolated Android process, so tapping **Sto
 
 | Mode | Languages | How It Runs |
 |---|---|---|
-| **Built-in (Offline)** | **Python 3.12**, **Java**, **JavaScript**, **Lua**, **SQLite / SQL** | Ready immediately on-device — no download or internet needed |
+| **Built-in (Offline)** | **Python 3.11**, **Java**, **JavaScript**, **Lua**, **SQLite / SQL** | Ready immediately on-device — no download or internet needed |
 | **Optional Linux (Offline)** | **C / C++**, **Rust**, **Go**, **PHP** | On-demand Alpine Linux (`proot`) in **Settings → Runtimes** |
 | **Online Runner (Opt-in)** | **C, C++, Rust, Go, PHP, Kotlin, C# & more** | Off by default — runs over HTTPS only after you confirm |
 
@@ -68,7 +68,7 @@ Every language engine runs in its own isolated Android process, so tapping **Sto
 2. Open the APK on your Android device (allow *"Install unknown apps"* if prompted).
 3. Future updates can be checked and installed directly inside **Settings → Updates**.
 
-**Requirements:** Android **7.0+ (API 24+)** on 64-bit devices (`arm64-v8a` / `x86_64`), with 16 KB page-aligned native libraries for Android 15+.
+**Requirements:** Android **7.0+ (API 24+)** on 64-bit and 32-bit devices (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`), with 16 KB page-aligned 64-bit native libraries for Android 15+.
 
 ---
 

@@ -45,7 +45,7 @@ complete source is at https://github.com/kazIt64/PocketIDE.
 Chaquopy Gradle plugin and Android runtime: Copyright (c) Chaquo Ltd.
 Project: https://github.com/chaquo/chaquopy
 Dependency: `com.chaquo.python` 17.2.0. Licensed under the MIT License.
-It embeds CPython 3.12, Copyright (c) Python Software Foundation, licensed
+It embeds CPython 3.11, Copyright (c) Python Software Foundation, licensed
 under the Python Software Foundation License Version 2 (PSF-2.0):
 https://docs.python.org/3/license.html
 
@@ -102,7 +102,7 @@ Licensed under the Apache License 2.0, included at the end of this file.
 
 Copyright (C) STMicroelectronics and proot contributors.
 Project and corresponding source: https://github.com/termux/proot
-Files: `app/src/main/jniLibs/x86_64/` and `app/src/main/jniLibs/arm64-v8a/`
+Files: `app/src/main/jniLibs/{arm64-v8a,armeabi-v7a,x86_64,x86}/`
 (`libproot.so`, `libproot_loader.so`, `libtalloc.so`, `libandroid-shmem.so`).
 Licensed under the GNU General Public License, Version 2 (text below).
 

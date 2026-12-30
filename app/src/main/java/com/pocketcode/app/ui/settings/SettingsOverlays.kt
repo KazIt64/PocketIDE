@@ -605,7 +605,7 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    text = "Third-party: Chaquopy 17.2 / CPython 3.12, Mozilla Rhino 1.8 (MPL-2.0), LuaJ 3.0 (MIT), Eclipse ECJ 3.32 (EPL-2.0), R8/D8 8.7 (BSD-3-Clause), Termux terminal-emulator & terminal-view 0.118.1 (Apache-2.0), proot (GPL-2.0), Alpine Linux minirootfs.",
+                    text = "Third-party: Chaquopy 17.2 / CPython 3.11, Mozilla Rhino 1.8 (MPL-2.0), LuaJ 3.0 (MIT), Eclipse ECJ 3.32 (EPL-2.0), R8/D8 8.7 (BSD-3-Clause), Termux terminal-emulator & terminal-view 0.118.1 (Apache-2.0), proot (GPL-2.0), Alpine Linux minirootfs.",
                     color = colors.dm,
                     style = MaterialTheme.typography.bodySmall,
                 )

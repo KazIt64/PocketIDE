@@ -354,7 +354,7 @@ fun WelcomeScreen(
                 } else if (pinned.isEmpty()) {
                     BentoSectionCard(title = "READY OUT OF THE BOX") {
                         Text(
-                            text = "Python 3.12, Java, JavaScript, Lua, SQLite, Live Web Server, and the Java Swing Visual Designer work right on your device — open a folder or start a new project above.",
+                            text = "Python 3.11, Java, JavaScript, Lua, SQLite, Live Web Server, and the Java Swing Visual Designer work right on your device — open a folder or start a new project above.",
                             color = colors.dm,
                             style = MaterialTheme.typography.bodyMedium,
                         )

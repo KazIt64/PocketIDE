@@ -199,7 +199,7 @@ private fun LinuxRuntimeSection(vm: MainViewModel, rt: LinuxRuntimeUiState) {
 
         if (!rt.supported) {
             Text(
-                text = "This device doesn't support the offline Linux runtime (requires a 64-bit Android device). You can still use the built-in languages or the online runner below.",
+                text = "This device's CPU architecture isn't supported by the offline Linux runtime. You can still use the built-in languages or the online runner below.",
                 color = colors.dm,
                 style = MaterialTheme.typography.bodySmall,
             )

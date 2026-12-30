@@ -43,8 +43,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
-            // Chaquopy 17 ships CPython 3.12 for 64-bit ABIs only.
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            // Support all active Android ABIs (64-bit + 32-bit). Chaquopy 17 requires Python 3.11 for 32-bit ABIs.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
         }
     }
 
@@ -165,8 +165,8 @@ dependencies {
 
 configure<com.chaquo.python.ChaquopyExtension> {
     defaultConfig {
-        // Chaquopy embeds CPython 3.12 for the app ABIs; no Python packages are required.
-        version = "3.12"
+        // Python 3.11 is the latest Chaquopy 17 runtime supporting both 64-bit and 32-bit ABIs.
+        version = "3.11"
         pip {}
     }
 }
