@@ -44,15 +44,24 @@ object AdPassPolicy {
  * so balances like 10.0 -> 9.5 -> 9.0 never suffer floating-point drift.
  */
 object CodeCoinPolicy {
-    const val INITIAL_TENTHS: Int = 100        // 10.0 CodeCoins on first install
-    const val OPEN_FOLDER_COST_TENTHS: Int = 5 // 0.5 CodeCoins per folder open
-    const val REWARD_AD_GRANT_TENTHS: Int = 20 // +2.0 CodeCoins per Rewarded Ad
-    const val MAX_TENTHS: Int = 999_990        // 99999.0 ceiling to avoid overflow
+    const val INITIAL_TENTHS: Int = 100            // 10.0 CodeCoins on first install
+    const val OPEN_FOLDER_COST_TENTHS: Int = 5     // 0.5 CodeCoins per folder open
+    const val CREATE_TEMPLATE_COST_TENTHS: Int = 15 // 1.5 CodeCoins per template project
+    const val REWARD_AD_GRANT_TENTHS: Int = 20     // +2.0 CodeCoins per Rewarded Ad
+    const val MAX_TENTHS: Int = 999_990            // 99999.0 ceiling to avoid overflow
 
-    fun canAffordFolderOpen(tenths: Int): Boolean = tenths >= OPEN_FOLDER_COST_TENTHS
+    fun canAfford(tenths: Int, costTenths: Int): Boolean = tenths >= costTenths
 
-    fun spendForFolderOpen(tenths: Int): Int? =
-        if (tenths >= OPEN_FOLDER_COST_TENTHS) tenths - OPEN_FOLDER_COST_TENTHS else null
+    fun spend(tenths: Int, costTenths: Int): Int? =
+        if (tenths >= costTenths) tenths - costTenths else null
+
+    fun canAffordFolderOpen(tenths: Int): Boolean = canAfford(tenths, OPEN_FOLDER_COST_TENTHS)
+
+    fun spendForFolderOpen(tenths: Int): Int? = spend(tenths, OPEN_FOLDER_COST_TENTHS)
+
+    fun canAffordCreateTemplate(tenths: Int): Boolean = canAfford(tenths, CREATE_TEMPLATE_COST_TENTHS)
+
+    fun spendForCreateTemplate(tenths: Int): Int? = spend(tenths, CREATE_TEMPLATE_COST_TENTHS)
 
     fun addReward(tenths: Int): Int =
         (tenths.coerceAtLeast(0) + REWARD_AD_GRANT_TENTHS).coerceAtMost(MAX_TENTHS)
@@ -80,7 +89,7 @@ data class AdUiState(
     val passRemainingLabel: String = "",
     val codeCoinsTenths: Int = CodeCoinPolicy.INITIAL_TENTHS,
     val coinPromptOpen: Boolean = false,
-    val coinPromptNeedsFolder: Boolean = false,
+    val coinPromptRequiredTenths: Int = 0,
     val coinPromptError: String? = null,
     val interstitialReady: Boolean = false,
     val rewardedReady: Boolean = false,
@@ -173,9 +182,17 @@ class AdManager(private val appContext: Context) {
 
     fun canAffordFolderOpen(): Boolean = CodeCoinPolicy.canAffordFolderOpen(readCoinsTenths())
 
+    fun canAffordCreateTemplate(): Boolean = CodeCoinPolicy.canAffordCreateTemplate(readCoinsTenths())
+
     @Synchronized
-    fun spendFolderOpen(): Boolean {
-        val next = CodeCoinPolicy.spendForFolderOpen(readCoinsTenths()) ?: return false
+    fun spendFolderOpen(): Boolean = spendCoins(CodeCoinPolicy.OPEN_FOLDER_COST_TENTHS)
+
+    @Synchronized
+    fun spendCreateTemplate(): Boolean = spendCoins(CodeCoinPolicy.CREATE_TEMPLATE_COST_TENTHS)
+
+    @Synchronized
+    private fun spendCoins(costTenths: Int): Boolean {
+        val next = CodeCoinPolicy.spend(readCoinsTenths(), costTenths) ?: return false
         prefs.edit().putInt(KEY_CODE_COINS_TENTHS, next).apply()
         _state.update { it.copy(codeCoinsTenths = next) }
         return true
@@ -189,7 +206,7 @@ class AdManager(private val appContext: Context) {
             it.copy(
                 codeCoinsTenths = next,
                 coinPromptOpen = false,
-                coinPromptNeedsFolder = false,
+                coinPromptRequiredTenths = 0,
                 coinPromptError = null,
             )
         }
@@ -458,12 +475,12 @@ class AdManager(private val appContext: Context) {
         _state.update { it.copy(promptFeature = null, promptError = null, loadingAd = false) }
     }
 
-    fun openCoinPrompt(needsForFolder: Boolean) {
+    fun openCoinPrompt(requiredTenths: Int = 0) {
         preloadRewarded()
         _state.update {
             it.copy(
                 coinPromptOpen = true,
-                coinPromptNeedsFolder = needsForFolder,
+                coinPromptRequiredTenths = requiredTenths,
                 coinPromptError = null,
             )
         }
@@ -477,7 +494,7 @@ class AdManager(private val appContext: Context) {
         _state.update {
             it.copy(
                 coinPromptOpen = false,
-                coinPromptNeedsFolder = false,
+                coinPromptRequiredTenths = 0,
                 coinPromptError = null,
                 loadingAd = false,
             )

@@ -56,5 +56,14 @@ class AdPassPolicyTest {
         assertEquals(20, balance)
         assertEquals("2.0", CodeCoinPolicy.format(balance))
         assertTrue(CodeCoinPolicy.canAffordFolderOpen(balance))
+        assertTrue(CodeCoinPolicy.canAffordCreateTemplate(balance))
+
+        // Creating a template costs 1.5 CodeCoins (2.0 -> 0.5)
+        balance = CodeCoinPolicy.spendForCreateTemplate(balance)!!
+        assertEquals(5, balance)
+        assertEquals("0.5", CodeCoinPolicy.format(balance))
+        assertTrue(CodeCoinPolicy.canAffordFolderOpen(balance))
+        assertFalse(CodeCoinPolicy.canAffordCreateTemplate(balance))
+        assertEquals(null, CodeCoinPolicy.spendForCreateTemplate(balance))
     }
 }

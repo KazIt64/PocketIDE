@@ -766,7 +766,7 @@ fun AdPassDialog(vm: MainViewModel, state: MainUiState) {
     }
 }
 
-/** CodeCoins wallet & earn prompt: 10.0 starter, -0.5 per folder open, +2.0 per Rewarded Ad. */
+/** CodeCoins wallet & earn prompt: 10.0 starter, -0.5 open folder, -1.5 create template, +2.0 per Rewarded Ad. */
 @Composable
 fun CodeCoinsDialog(vm: MainViewModel, state: MainUiState) {
     if (!state.ads.coinPromptOpen) return
@@ -775,8 +775,10 @@ fun CodeCoinsDialog(vm: MainViewModel, state: MainUiState) {
     val ads = state.ads
     val loading = ads.loadingAd
     val error = ads.coinPromptError
+    val requiredTenths = ads.coinPromptRequiredTenths
+    val needsCoins = requiredTenths > 0
     OverlayFrame(
-        title = if (ads.coinPromptNeedsFolder) "Not enough CodeCoins" else "CodeCoins",
+        title = if (needsCoins) "Not enough CodeCoins" else "CodeCoins",
         onClose = { vm.dismissCodeCoinsPrompt() },
         maxWidth = 460.dp,
     ) {
@@ -811,17 +813,20 @@ fun CodeCoinsDialog(vm: MainViewModel, state: MainUiState) {
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Opening a folder uses 0.5 CodeCoins",
+                        text = "Open folder: 0.5 · Create template: 1.5",
                         color = colors.dm,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
             Text(
-                text = if (ads.coinPromptNeedsFolder) {
-                    "You need at least 0.5 CodeCoins to open a folder. Watch 1 short ad to earn +2.0 CodeCoins and continue."
-                } else {
-                    "Every install starts with 10.0 CodeCoins. Watch 1 short ad anytime to add +2.0 CodeCoins to your balance."
+                text = when {
+                    requiredTenths >= com.pocketcode.app.ads.CodeCoinPolicy.CREATE_TEMPLATE_COST_TENTHS ->
+                        "You need at least 1.5 CodeCoins to create a project from a template. Watch 1 short ad to earn +2.0 CodeCoins and continue."
+                    needsCoins ->
+                        "You need at least 0.5 CodeCoins to open a folder. Watch 1 short ad to earn +2.0 CodeCoins and continue."
+                    else ->
+                        "Every install starts with 10.0 CodeCoins. Watch 1 short ad anytime to add +2.0 CodeCoins to your balance."
                 },
                 color = colors.fg,
                 style = MaterialTheme.typography.bodyMedium,

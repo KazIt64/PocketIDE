@@ -197,7 +197,7 @@ fun UpdatesSection(vm: MainViewModel, state: MainUiState) {
                     )
                 }
                 Text(
-                    text = "Every install starts with 10.0 CodeCoins. Opening a folder uses 0.5 CodeCoins; watch 1 short ad to earn +2.0 CodeCoins.",
+                    text = "Every install starts with 10.0 CodeCoins. Open folder: 0.5 · Create template: 1.5. Watch 1 short ad to earn +2.0 CodeCoins.",
                     color = colors.dm,
                     style = MaterialTheme.typography.bodySmall,
                 )

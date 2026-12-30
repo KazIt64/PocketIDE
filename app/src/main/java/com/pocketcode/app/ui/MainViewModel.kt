@@ -879,7 +879,7 @@ class MainViewModel(
     fun requestOpenFolderPicker() {
         if (!adManager.canAffordFolderOpen()) {
             pendingCoinAction = { folderPickerRequests.tryEmit(Unit) }
-            adManager.openCoinPrompt(needsForFolder = true)
+            adManager.openCoinPrompt(com.pocketcode.app.ads.CodeCoinPolicy.OPEN_FOLDER_COST_TENTHS)
             return
         }
         folderPickerRequests.tryEmit(Unit)
@@ -900,7 +900,7 @@ class MainViewModel(
     fun openProject(uri: Uri) {
         if (!adManager.canAffordFolderOpen()) {
             pendingCoinAction = { openProject(uri) }
-            adManager.openCoinPrompt(needsForFolder = true)
+            adManager.openCoinPrompt(com.pocketcode.app.ads.CodeCoinPolicy.OPEN_FOLDER_COST_TENTHS)
             return
         }
         pendingNewProjectName = null
@@ -1064,9 +1064,9 @@ class MainViewModel(
     }
 
     fun openNewProjectDialog() {
-        if (!adManager.canAffordFolderOpen()) {
+        if (!adManager.canAffordCreateTemplate()) {
             pendingCoinAction = { openNewProjectDialog() }
-            adManager.openCoinPrompt(needsForFolder = true)
+            adManager.openCoinPrompt(com.pocketcode.app.ads.CodeCoinPolicy.CREATE_TEMPLATE_COST_TENTHS)
             return
         }
         _state.update { it.copy(overlay = Overlay.Input(action = InputAction.NewProject, title = "New project from template", initial = "", hint = "Project name, e.g. my-website")) }
@@ -1114,6 +1114,11 @@ class MainViewModel(
             openProject(uri)
             return
         }
+        if (!adManager.canAffordCreateTemplate()) {
+            pendingCoinAction = { createProjectFromTemplate(uri) }
+            adManager.openCoinPrompt(com.pocketcode.app.ads.CodeCoinPolicy.CREATE_TEMPLATE_COST_TENTHS)
+            return
+        }
         pendingNewProjectName = null
         val templateId = pendingNewProjectTemplateId
         viewModelScope.launch {
@@ -1147,7 +1152,7 @@ class MainViewModel(
                 showMessage(error)
                 return@launch
             }
-            adManager.spendFolderOpen()
+            adManager.spendCreateTemplate()
             syncer.attach(WorkspaceSyncer.ProjectRef(base.projectId, base.uri, base.name))
             conflictFingerprint = null
             dismissedRemote.clear()
@@ -4678,7 +4683,7 @@ class MainViewModel(
 
     fun openCodeCoinsPrompt() {
         pendingCoinAction = null
-        adManager.openCoinPrompt(needsForFolder = false)
+        adManager.openCoinPrompt(requiredTenths = 0)
     }
 
     fun watchAdForCodeCoins(activity: Activity?) {
