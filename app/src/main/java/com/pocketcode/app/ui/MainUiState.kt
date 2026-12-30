@@ -201,6 +201,7 @@ sealed interface Overlay {
     data object Shortcuts : Overlay
     data object KeyBarSettings : Overlay
     data object Settings : Overlay
+    data object ThemeCustomizer : Overlay
     data object Runtimes : Overlay
     data object CssTools : Overlay
     data object SqlWorkspace : Overlay

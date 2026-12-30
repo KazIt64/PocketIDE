@@ -35,6 +35,7 @@ object SettingsDefaults {
 /** All DataStore-backed settings with the same defaults as the web app. */
 data class AppSettings(
     val theme: ThemeMode = SettingsDefaults.THEME,
+    val customTheme: CustomThemeConfig = CustomThemeConfig(),
     val fontSize: Int = SettingsDefaults.FONT_SIZE,
     val tabSize: Int = SettingsDefaults.TAB_SIZE,
     val wordWrap: Boolean = SettingsDefaults.WORD_WRAP,
@@ -61,7 +62,8 @@ data class AppSettings(
     val projectSessions: Map<String, ProjectSession> = emptyMap(),
 ) {
     val editorBackground: Long
-        get() = if (theme == ThemeMode.DARCULA) 0xFF121318 else 0xFFFFFFFF
+        get() = CustomThemeLogic.parseHexArgb(customTheme.editorBgHex)?.toLong()?.and(0xFFFFFFFFL)
+            ?: if (theme == ThemeMode.DARCULA) 0xFF0E1015 else 0xFFFFFFFF
 }
 
 /** Pure list operations for recents (max 8) and pinned items (max 12). */

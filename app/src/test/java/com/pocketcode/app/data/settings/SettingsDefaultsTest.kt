@@ -55,8 +55,12 @@ class SettingsDefaultsTest {
 
     @Test
     fun editorBackgroundFollowsTheme() {
-        assertEquals(0xFF121318, AppSettings(theme = ThemeMode.DARCULA).editorBackground)
+        assertEquals(0xFF0E1015, AppSettings(theme = ThemeMode.DARCULA).editorBackground)
         assertEquals(0xFFFFFFFF, AppSettings(theme = ThemeMode.LIGHT).editorBackground)
+        assertEquals(
+            0xFF1A1B26,
+            AppSettings(customTheme = CustomThemeConfig(editorBgHex = "#1A1B26")).editorBackground,
+        )
         assertNotEquals(AppSettings().editorBackground, AppSettings(theme = ThemeMode.LIGHT).editorBackground)
     }
 

@@ -349,6 +349,7 @@ fun PocketHeader(vm: MainViewModel, state: MainUiState, isWide: Boolean) {
                     }
                     HorizontalDivider(color = colors.ln)
                     PocketMenuItem("Toggle theme", { close(); vm.toggleTheme() }, icon = PocketIcons.Theme)
+                    PocketMenuItem("Customize theme colors…", { close(); vm.openThemeCustomizer() }, icon = PocketIcons.Theme)
                     PocketMenuItem("Key bar settings…", { close(); vm.openKeyBarSettings() }, icon = PocketIcons.Keyboard)
                     PocketMenuItem("Shortcuts & snippets…", { close(); vm.openShortcuts() }, icon = PocketIcons.Command)
                     PocketMenuItem("Settings…", { close(); vm.openSettings() }, icon = PocketIcons.Gear)

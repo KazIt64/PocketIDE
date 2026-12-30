@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pocketcode.app.R
+import com.pocketcode.app.data.settings.CustomThemeConfig
+import com.pocketcode.app.data.settings.CustomThemeLogic
 import com.pocketcode.app.data.settings.ThemeMode
 
 /**
@@ -136,7 +138,57 @@ object PocketPalette {
         onRun = Color(0xFF1F1302),
     )
 
-    fun forMode(mode: ThemeMode): PocketColors = if (mode == ThemeMode.LIGHT) Light else Dark
+    fun forMode(mode: ThemeMode, custom: CustomThemeConfig = CustomThemeConfig()): PocketColors {
+        val base = if (mode == ThemeMode.LIGHT) Light else Dark
+        if (!custom.hasOverrides) return base
+        val bgArgb = CustomThemeLogic.parseHexArgb(custom.backgroundHex) ?: base.bg.toArgb()
+        val pnArgb = CustomThemeLogic.parseHexArgb(custom.surfaceHex) ?: base.pn.toArgb()
+        val edbgArgb = CustomThemeLogic.parseHexArgb(custom.editorBgHex) ?: base.edbg.toArgb()
+        val acArgb = CustomThemeLogic.parseHexArgb(custom.accentHex) ?: base.ac.toArgb()
+        val runArgb = CustomThemeLogic.parseHexArgb(custom.runHex) ?: base.run.toArgb()
+        val kwArgb = CustomThemeLogic.parseHexArgb(custom.syntaxKeywordHex) ?: base.kw.toArgb()
+
+        val isDark = base.isDark
+        val hasSurfaceOverride = custom.surfaceHex.isNotBlank()
+        val pn2Argb = if (hasSurfaceOverride) CustomThemeLogic.shiftSurface(pnArgb, isDark, 0.06f) else base.pn2.toArgb()
+        val lnArgb = if (hasSurfaceOverride || custom.backgroundHex.isNotBlank()) {
+            CustomThemeLogic.shiftSurface(pnArgb, isDark, 0.12f)
+        } else {
+            base.ln.toArgb()
+        }
+        val ln2Argb = if (hasSurfaceOverride || custom.backgroundHex.isNotBlank()) {
+            CustomThemeLogic.shiftSurface(pnArgb, isDark, 0.20f)
+        } else {
+            base.ln2.toArgb()
+        }
+        val selArgb = CustomThemeLogic.blend(bgArgb, acArgb, if (isDark) 0.24f else 0.18f)
+        val clArgb = CustomThemeLogic.shiftSurface(edbgArgb, isDark, 0.04f)
+        val runEndArgb = CustomThemeLogic.blend(runArgb, 0xFF000000.toInt(), 0.18f)
+        val fgArgb = if (custom.backgroundHex.isNotBlank() || hasSurfaceOverride) {
+            if (CustomThemeLogic.luminance(pnArgb) > 0.54) 0xFF181B22.toInt() else 0xFFECEEF2.toInt()
+        } else {
+            base.fg.toArgb()
+        }
+
+        return base.copy(
+            bg = Color(bgArgb),
+            edbg = Color(edbgArgb),
+            pn = Color(pnArgb),
+            pn2 = Color(pn2Argb),
+            ln = Color(lnArgb),
+            ln2 = Color(ln2Argb),
+            fg = Color(fgArgb),
+            ac = Color(acArgb),
+            sel = Color(selArgb),
+            esel = Color(selArgb),
+            cl = Color(clArgb),
+            kw = Color(kwArgb),
+            run = Color(runArgb),
+            runEnd = Color(runEndArgb),
+            onAccent = Color(CustomThemeLogic.contrastingInk(acArgb)),
+            onRun = Color(CustomThemeLogic.contrastingInk(runArgb)),
+        )
+    }
 }
 
 val LocalPocketColors = staticCompositionLocalOf { PocketPalette.Dark }
@@ -263,9 +315,10 @@ const val LARGE_TEXT_SCALE = 1.15f
 fun PocketTheme(
     mode: ThemeMode,
     largeText: Boolean = false,
+    customTheme: CustomThemeConfig = CustomThemeConfig(),
     content: @Composable () -> Unit,
 ) {
-    val colors = PocketPalette.forMode(mode)
+    val colors = PocketPalette.forMode(mode, customTheme)
     val colorScheme = colors.toColorScheme()
     val view = LocalView.current
     val density = LocalDensity.current

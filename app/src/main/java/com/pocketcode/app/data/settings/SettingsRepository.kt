@@ -36,6 +36,7 @@ class SettingsRepository(private val context: Context) {
 
     private object Keys {
         val theme = stringPreferencesKey("theme")
+        val customTheme = stringPreferencesKey("theme.custom")
         val fontSize = intPreferencesKey("editor.fontSize")
         val tabSize = intPreferencesKey("editor.tabSize")
         val wordWrap = booleanPreferencesKey("editor.wordWrap")
@@ -76,6 +77,9 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setTheme(mode: ThemeMode) = update { it.copy(theme = mode) }
+    suspend fun setCustomTheme(config: CustomThemeConfig) = update { it.copy(customTheme = config) }
+    suspend fun setThemeAndCustom(mode: ThemeMode, config: CustomThemeConfig) =
+        update { it.copy(theme = mode, customTheme = config) }
     suspend fun setFontSize(size: Int) = update { it.copy(fontSize = size.coerceIn(8, 32)) }
     suspend fun setTabSize(size: Int) = update { it.copy(tabSize = if (size in SettingsDefaults.TAB_SIZES) size else 2) }
     suspend fun setWordWrap(enabled: Boolean) = update { it.copy(wordWrap = enabled) }
@@ -171,6 +175,9 @@ class SettingsRepository(private val context: Context) {
         val defaults = AppSettings()
         return AppSettings(
             theme = this[Keys.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: defaults.theme,
+            customTheme = this[Keys.customTheme]?.let { raw ->
+                runCatching { json.decodeFromString<CustomThemeConfig>(raw) }.getOrNull()
+            } ?: defaults.customTheme,
             fontSize = this[Keys.fontSize] ?: defaults.fontSize,
             tabSize = this[Keys.tabSize] ?: defaults.tabSize,
             wordWrap = this[Keys.wordWrap] ?: defaults.wordWrap,
@@ -200,6 +207,7 @@ class SettingsRepository(private val context: Context) {
 
     private fun androidx.datastore.preferences.core.MutablePreferences.write(s: AppSettings) {
         this[Keys.theme] = s.theme.name
+        this[Keys.customTheme] = json.encodeToString(s.customTheme)
         this[Keys.fontSize] = s.fontSize
         this[Keys.tabSize] = s.tabSize
         this[Keys.wordWrap] = s.wordWrap

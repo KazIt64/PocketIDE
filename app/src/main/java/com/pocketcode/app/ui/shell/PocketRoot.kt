@@ -79,6 +79,7 @@ import com.pocketcode.app.ui.settings.KeyBarSettingsOverlay
 import com.pocketcode.app.ui.settings.OnlineConsentDialog
 import com.pocketcode.app.ui.settings.RuntimesOverlay
 import com.pocketcode.app.ui.settings.SettingsOverlay
+import com.pocketcode.app.ui.settings.ThemeCustomizerOverlay
 import com.pocketcode.app.ui.settings.ShortcutsOverlay
 import com.pocketcode.app.ui.tools.CssToolsOverlay
 import com.pocketcode.app.ui.theme.HorizontalDividerLine
@@ -172,7 +173,11 @@ fun PocketRoot(vm: MainViewModel) {
         state.sidebarTool != null
     BackHandler(enabled = consumesBack) { vm.handleEscape() }
 
-    PocketTheme(mode = state.settings.theme, largeText = state.settings.largeText) {
+    PocketTheme(
+        mode = state.settings.theme,
+        largeText = state.settings.largeText,
+        customTheme = state.settings.customTheme,
+    ) {
         val colors = LocalPocketColors.current
         val imeVisible = WindowInsets.isImeVisible
         Box(
@@ -519,6 +524,7 @@ private fun OverlayHost(vm: MainViewModel, state: MainUiState) {
         Overlay.Shortcuts -> ShortcutsOverlay(vm, state)
         Overlay.KeyBarSettings -> KeyBarSettingsOverlay(vm, state)
         Overlay.Settings -> SettingsOverlay(vm, state)
+        Overlay.ThemeCustomizer -> ThemeCustomizerOverlay(vm, state)
         Overlay.Runtimes -> RuntimesOverlay(vm, state)
         Overlay.CssTools -> CssToolsOverlay(vm, state)
         Overlay.SqlWorkspace -> SqlWorkspaceScreen(vm, state)

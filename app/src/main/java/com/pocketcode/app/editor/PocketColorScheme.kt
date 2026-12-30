@@ -1,5 +1,7 @@
 package com.pocketcode.app.editor
 
+import com.pocketcode.app.data.settings.CustomThemeConfig
+import com.pocketcode.app.data.settings.CustomThemeLogic
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 
 /**
@@ -77,37 +79,68 @@ class PocketColorScheme(isDark: Boolean) : EditorColorScheme(isDark) {
                 ok = 0xFF2E8B40.toInt(),
             )
 
-            /** Darcula tokens from :root[data-theme="dark"]. */
+            /** Studio Bento Dark defaults. */
             val DARK = Palette(
                 isDark = true,
                 remote = "dark",
-                editorBackground = 0xFF121318.toInt(),
-                panelBackground = 0xFF20222B.toInt(),
-                panelAlt = 0xFF272A34.toInt(),
-                border = 0xFF343743.toInt(),
-                foreground = 0xFFE4E6EB.toInt(),
-                dim = 0xFF9DA0A8.toInt(),
-                accent = 0xFF6C9CFF.toInt(),
-                lineNumber = 0xFF7A7D8A.toInt(),
-                gutter = 0xFF7A7D8A.toInt(),
-                currentLine = 0xFF1D202B.toInt(),
-                selection = 0xFF2C3350.toInt(),
-                matched = 0xFF2D3A5E.toInt(),
-                keyword = 0xFF8AB4FF.toInt(),
-                string = 0xFF7FC960.toInt(),
-                number = 0xFF44C8FF.toInt(),
-                comment = 0xFF8B8F9A.toInt(),
-                function = 0xFF7CC8FF.toInt(),
-                tag = 0xFF9BB8FF.toInt(),
-                property = 0xFFD08FFF.toInt(),
-                operator = 0xFFE4E6EB.toInt(),
-                heading = 0xFF8AB4FF.toInt(),
-                link = 0xFF6C9CFF.toInt(),
-                meta = 0xFFD08FFF.toInt(),
-                annotation = 0xFFD08FFF.toInt(),
-                type = 0xFF56C8D8.toInt(),
-                danger = 0xFFF2C94C.toInt(),
-                ok = 0xFF7FC960.toInt(),
+                editorBackground = 0xFF0E1015.toInt(),
+                panelBackground = 0xFF1C1F27.toInt(),
+                panelAlt = 0xFF242833.toInt(),
+                border = 0xFF2E3340.toInt(),
+                foreground = 0xFFECEEF2.toInt(),
+                dim = 0xFF9299A8.toInt(),
+                accent = 0xFF60A5FA.toInt(),
+                lineNumber = 0xFF666E7F.toInt(),
+                gutter = 0xFF666E7F.toInt(),
+                currentLine = 0xFF181C26.toInt(),
+                selection = 0xFF23324D.toInt(),
+                matched = 0xFF253759.toInt(),
+                keyword = 0xFF60A5FA.toInt(),
+                string = 0xFF34D399.toInt(),
+                number = 0xFFF472B6.toInt(),
+                comment = 0xFF747D90.toInt(),
+                function = 0xFFFBBF24.toInt(),
+                tag = 0xFF7DD3FC.toInt(),
+                property = 0xFFC084FC.toInt(),
+                operator = 0xFFECEEF2.toInt(),
+                heading = 0xFF60A5FA.toInt(),
+                link = 0xFF60A5FA.toInt(),
+                meta = 0xFFC084FC.toInt(),
+                annotation = 0xFFC084FC.toInt(),
+                type = 0xFF38BDF8.toInt(),
+                danger = 0xFFF87171.toInt(),
+                ok = 0xFF10B981.toInt(),
+            )
+        }
+
+        fun withCustom(custom: CustomThemeConfig): Palette {
+            if (!custom.hasOverrides) return this
+            val edBg = CustomThemeLogic.parseHexArgb(custom.editorBgHex) ?: editorBackground
+            val pnBg = CustomThemeLogic.parseHexArgb(custom.surfaceHex) ?: panelBackground
+            val ac = CustomThemeLogic.parseHexArgb(custom.accentHex) ?: accent
+            val kw = CustomThemeLogic.parseHexArgb(custom.syntaxKeywordHex) ?: keyword
+            val edIsDark = CustomThemeLogic.luminance(edBg) <= 0.54
+            val fg = if (custom.editorBgHex.isNotBlank()) {
+                if (edIsDark) 0xFFECEEF2.toInt() else 0xFF181B22.toInt()
+            } else {
+                foreground
+            }
+            val cl = CustomThemeLogic.shiftSurface(edBg, edIsDark, 0.05f)
+            val sel = CustomThemeLogic.blend(edBg, ac, if (edIsDark) 0.28f else 0.20f)
+            return copy(
+                editorBackground = edBg,
+                panelBackground = pnBg,
+                panelAlt = CustomThemeLogic.shiftSurface(pnBg, isDark, 0.06f),
+                border = CustomThemeLogic.shiftSurface(pnBg, isDark, 0.14f),
+                foreground = fg,
+                operator = fg,
+                accent = ac,
+                link = ac,
+                currentLine = cl,
+                selection = sel,
+                matched = sel,
+                keyword = kw,
+                heading = kw,
             )
         }
     }

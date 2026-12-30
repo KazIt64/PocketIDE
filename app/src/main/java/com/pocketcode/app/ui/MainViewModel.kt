@@ -26,6 +26,8 @@ import com.pocketcode.app.data.projects.ProjectRepository
 import com.pocketcode.app.data.projects.ProjectSession
 import com.pocketcode.app.data.projects.Templates
 import com.pocketcode.app.data.settings.AppSettings
+import com.pocketcode.app.data.settings.CustomThemeConfig
+import com.pocketcode.app.data.settings.ThemePreset
 import com.pocketcode.app.data.settings.KeyAction
 import com.pocketcode.app.data.settings.KeyBarConfig
 import com.pocketcode.app.data.settings.KeyDef
@@ -227,6 +229,7 @@ class MainViewModel(
                 _state.update { it.copy(settings = settings, settingsLoaded = true) }
                 val editorChanged = previous == null ||
                     previous.theme != settings.theme ||
+                    previous.customTheme != settings.customTheme ||
                     previous.fontSize != settings.fontSize ||
                     previous.tabSize != settings.tabSize ||
                     previous.wordWrap != settings.wordWrap ||
@@ -1516,7 +1519,8 @@ class MainViewModel(
             list += CommandItem("share_file", "Share current file", "Send through another app", { shareCurrentFile() })
         }
         list += CommandItem("runtimes", "Runtimes\u2026", "Offline Linux runtime and online runner", { openRuntimes() })
-        list += CommandItem("theme", "Toggle theme", "Darcula / IntelliJ Light", { toggleTheme() })
+        list += CommandItem("theme", "Toggle theme", "Studio Dark / Studio Light", { toggleTheme() })
+        list += CommandItem("customize_theme", "Customize theme colors\u2026", "Presets, accent, editor and syntax colors", { openThemeCustomizer() })
         list += CommandItem("keybar", "Key bar settings\u2026", "Customize keys per language", { openKeyBarSettings() })
         list += CommandItem("shortcuts", "Keyboard shortcuts", "Hardware and key bar reference", { openShortcuts() })
         list += CommandItem("settings", "Settings", "Editor, appearance, files", { openSettings() })
@@ -2896,6 +2900,22 @@ class MainViewModel(
         _state.update { it.copy(overlay = Overlay.Settings) }
     }
 
+    fun openThemeCustomizer() {
+        _state.update { it.copy(overlay = Overlay.ThemeCustomizer) }
+    }
+
+    fun setCustomTheme(config: CustomThemeConfig) {
+        viewModelScope.launch { settingsRepo.setCustomTheme(config) }
+    }
+
+    fun applyThemePreset(preset: ThemePreset) {
+        viewModelScope.launch { settingsRepo.setThemeAndCustom(preset.recommendedBase, preset.config) }
+    }
+
+    fun resetCustomTheme() {
+        viewModelScope.launch { settingsRepo.setCustomTheme(CustomThemeConfig()) }
+    }
+
     fun openRuntimes() {
         linuxEnvManager.refresh()
         _state.update { it.copy(overlay = Overlay.Runtimes) }
@@ -3973,8 +3993,10 @@ class MainViewModel(
         return Abbreviations.templatesByKind[kind].orEmpty().entries.take(12).map { it.key to it.value }
     }
 
-    private fun paletteFor(settings: AppSettings): PocketColorScheme.Palette =
-        if (settings.theme == ThemeMode.DARCULA) PocketColorScheme.Palette.DARK else PocketColorScheme.Palette.LIGHT
+    private fun paletteFor(settings: AppSettings): PocketColorScheme.Palette {
+        val base = if (settings.theme == ThemeMode.DARCULA) PocketColorScheme.Palette.DARK else PocketColorScheme.Palette.LIGHT
+        return base.withCustom(settings.customTheme)
+    }
 
     private fun applySettingsToActiveController() {
         val s = _state.value

@@ -339,6 +339,18 @@ fun SettingsOverlay(vm: MainViewModel, state: MainUiState) {
                     mono = false,
                 )
             }
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PocketButton(
+                    text = if (s.customTheme.hasOverrides) "Customize colors (Custom)…" else "Customize theme colors…",
+                    onClick = { vm.openThemeCustomizer() },
+                    leadingIcon = PocketIcons.Theme,
+                    height = 42.dp,
+                )
+            }
             PocketSwitchRow(
                 title = "Large text",
                 checked = s.largeText,
