@@ -11,6 +11,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +49,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -253,16 +259,23 @@ private fun CompactShell(vm: MainViewModel, state: MainUiState, imeVisible: Bool
         }
     }
 
+    val canSwipeOpenDrawer = !imeVisible &&
+        !state.drawerOpen &&
+        !drawerState.isOpen &&
+        state.activePanel == null &&
+        state.overlay == null &&
+        state.conflict == null &&
+        state.importConflict == null &&
+        !state.preview.visible &&
+        state.markdownPreview == null
+
     Box(Modifier.fillMaxSize()) {
         ModalNavigationDrawer(
             drawerState = drawerState,
-            gesturesEnabled = !imeVisible &&
-                state.activePanel == null &&
-                state.overlay == null &&
-                state.conflict == null &&
-                state.importConflict == null &&
-                !state.preview.visible &&
-                state.markdownPreview == null,
+            // Material 3's built-in drawer drag listens across the full screen width, which
+            // hijacks code scrolling in Sora. Keep it active only to close an open drawer, and
+            // require a deliberate left-edge horizontal swipe to open.
+            gesturesEnabled = state.drawerOpen || drawerState.isOpen,
             scrimColor = Color.Black.copy(alpha = 0.42f),
             drawerContent = {
                 ModalDrawerSheet(
@@ -306,7 +319,12 @@ private fun CompactShell(vm: MainViewModel, state: MainUiState, imeVisible: Bool
                 }
             },
         ) {
-            CompactContent(vm, state, imeVisible)
+            CompactContent(
+                vm = vm,
+                state = state,
+                imeVisible = imeVisible,
+                canSwipeOpenDrawer = canSwipeOpenDrawer,
+            )
         }
 
         val isHtml = state.tabs.isNotEmpty() &&
@@ -331,9 +349,54 @@ private fun CompactShell(vm: MainViewModel, state: MainUiState, imeVisible: Bool
 }
 
 @Composable
-private fun CompactContent(vm: MainViewModel, state: MainUiState, imeVisible: Boolean) {
+private fun CompactContent(
+    vm: MainViewModel,
+    state: MainUiState,
+    imeVisible: Boolean,
+    canSwipeOpenDrawer: Boolean,
+) {
     val colors = LocalPocketColors.current
-    Column(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding()) {
+    val density = LocalDensity.current
+    val touchSlopPx = LocalViewConfiguration.current.touchSlop
+    val edgeWidthPx = with(density) { DrawerEdgeSwipe.EDGE_WIDTH_DP.dp.toPx() }
+    val triggerDistancePx = with(density) { DrawerEdgeSwipe.TRIGGER_DISTANCE_DP.dp.toPx() }
+    val edgeSwipeModifier = if (canSwipeOpenDrawer) {
+        Modifier.pointerInput(vm, edgeWidthPx, triggerDistancePx, touchSlopPx) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val startX = down.position.x
+                val startY = down.position.y
+                if (startX > edgeWidthPx) return@awaitEachGesture
+                val pointerId = down.id
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.size > 1) break
+                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                    if (!change.pressed) break
+                    val dx = change.position.x - startX
+                    val dy = change.position.y - startY
+                    when (DrawerEdgeSwipe.evaluate(startX, dx, dy, edgeWidthPx, triggerDistancePx, touchSlopPx)) {
+                        DrawerEdgeSwipe.Decision.IGNORE -> break
+                        DrawerEdgeSwipe.Decision.OPEN -> {
+                            change.consume()
+                            vm.setDrawerOpen(true)
+                            break
+                        }
+                        DrawerEdgeSwipe.Decision.TRACKING -> Unit
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(colors.bg)
+            .statusBarsPadding()
+            .then(edgeSwipeModifier),
+    ) {
         PocketHeader(vm, state, isWide = false)
         PocketBanners(vm, state)
         Column(Modifier.weight(1f).fillMaxWidth()) {
