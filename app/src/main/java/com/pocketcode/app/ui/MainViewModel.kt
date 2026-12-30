@@ -206,6 +206,9 @@ class MainViewModel(
         viewModelScope.launch {
             updater.state.collect { update ->
                 _state.update { it.copy(update = update) }
+                if (update.phase == com.pocketcode.app.data.update.UpdatePhase.AVAILABLE) {
+                    adManager.preloadInterstitial()
+                }
             }
         }
         viewModelScope.launch {
@@ -4590,7 +4593,7 @@ class MainViewModel(
         showMessage("Imported ${r.componentsImported} components, ${r.actionsImported} actions$skipped")
     }
 
-    // --- AdMob 24h Rewarded Pass ---
+    // --- Start.io 24h Rewarded Pass ---
 
     fun requestWifiShareWithAd(enabled: Boolean) {
         if (!enabled || adManager.isPassActive()) {

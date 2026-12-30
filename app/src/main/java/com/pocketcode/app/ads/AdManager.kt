@@ -5,25 +5,17 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
-import com.google.android.gms.ads.AdError
-import com.google.android.gms.ads.AdRequest
-import com.google.android.gms.ads.FullScreenContentCallback
-import com.google.android.gms.ads.LoadAdError
-import com.google.android.gms.ads.MobileAds
-import com.google.android.gms.ads.interstitial.InterstitialAd
-import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
-import com.google.android.gms.ads.rewarded.RewardedAd
-import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import com.pocketcode.app.BuildConfig
+import com.startapp.sdk.adsbase.Ad
+import com.startapp.sdk.adsbase.StartAppAd
+import com.startapp.sdk.adsbase.StartAppSDK
+import com.startapp.sdk.adsbase.adlisteners.AdDisplayListener
+import com.startapp.sdk.adsbase.adlisteners.AdEventListener
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 
 /** Pure JVM-testable timing rules for the 24-hour Rewarded Pass. */
 object AdPassPolicy {
@@ -70,7 +62,7 @@ data class AdUiState(
 )
 
 /**
- * Thin Google AdMob controller for PocketIDE's two placements:
+ * Thin Start.io (StartApp) controller for PocketIDE's two placements:
  * 1. Closeable Interstitial before downloading an app update (always falls through if unavailable).
  * 2. Optional Rewarded Video granting a 24-hour pass for Swing Java Export & Wi-Fi QR Share.
  */
@@ -78,15 +70,16 @@ class AdManager(private val appContext: Context) {
 
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val initialized = AtomicBoolean(false)
+    private val sdkReady = AtomicBoolean(false)
 
     @Volatile
-    private var interstitialAd: InterstitialAd? = null
-    @Volatile
-    private var rewardedAd: RewardedAd? = null
+    private var interstitialAd: StartAppAd? = null
     @Volatile
     private var loadingInterstitial = false
+
+    @Volatile
+    private var rewardedAd: StartAppAd? = null
     @Volatile
     private var loadingRewarded = false
 
@@ -104,17 +97,19 @@ class AdManager(private val appContext: Context) {
         )
     }
 
-    /** Initializes AdMob SDK off the main thread, then preloads both ad units on main. */
+    /** Initializes Start.io SDK lazily without eagerly spinning up background ad WebViews while coding. */
     fun initialize() {
         if (!initialized.compareAndSet(false, true)) {
             refreshPassState()
             return
         }
-        initScope.launch {
-            runCatching { MobileAds.initialize(appContext) }
-            mainHandler.post {
-                preloadInterstitial()
-                preloadRewarded()
+        val appId = BuildConfig.STARTIO_APP_ID
+        if (appId.isBlank()) return
+        mainHandler.post {
+            runCatching {
+                StartAppSDK.initParams(appContext, appId).init()
+                StartAppSDK.setTestAdsEnabled(BuildConfig.STARTIO_TEST_ADS)
+                sdkReady.set(true)
             }
         }
     }
@@ -136,22 +131,20 @@ class AdManager(private val appContext: Context) {
     fun isPassActive(): Boolean = refreshPassState()
 
     fun preloadInterstitial() {
-        if (interstitialAd != null || loadingInterstitial) return
+        if (!sdkReady.get() || interstitialAd != null || loadingInterstitial) return
         loadingInterstitial = true
-        val unitId = BuildConfig.ADMOB_INTERSTITIAL_ID
         runCatching {
-            InterstitialAd.load(
-                appContext,
-                unitId,
-                AdRequest.Builder().build(),
-                object : InterstitialAdLoadCallback() {
-                    override fun onAdLoaded(ad: InterstitialAd) {
+            val ad = StartAppAd(appContext)
+            ad.loadAd(
+                StartAppAd.AdMode.AUTOMATIC,
+                object : AdEventListener {
+                    override fun onReceiveAd(received: Ad) {
                         loadingInterstitial = false
                         interstitialAd = ad
                         _state.update { it.copy(interstitialReady = true) }
                     }
 
-                    override fun onAdFailedToLoad(error: LoadAdError) {
+                    override fun onFailedToReceiveAd(failed: Ad?) {
                         loadingInterstitial = false
                         interstitialAd = null
                         _state.update { it.copy(interstitialReady = false) }
@@ -163,7 +156,11 @@ class AdManager(private val appContext: Context) {
         }
     }
 
-    fun preloadRewarded(onResult: ((RewardedAd?) -> Unit)? = null) {
+    fun preloadRewarded(onResult: ((StartAppAd?) -> Unit)? = null) {
+        if (!sdkReady.get()) {
+            onResult?.invoke(null)
+            return
+        }
         rewardedAd?.let { existing ->
             onResult?.invoke(existing)
             return
@@ -171,21 +168,19 @@ class AdManager(private val appContext: Context) {
         if (loadingRewarded && onResult == null) return
         loadingRewarded = true
         _state.update { it.copy(loadingAd = onResult != null) }
-        val unitId = BuildConfig.ADMOB_REWARDED_ID
         runCatching {
-            RewardedAd.load(
-                appContext,
-                unitId,
-                AdRequest.Builder().build(),
-                object : RewardedAdLoadCallback() {
-                    override fun onAdLoaded(ad: RewardedAd) {
+            val ad = StartAppAd(appContext)
+            ad.loadAd(
+                StartAppAd.AdMode.REWARDED_VIDEO,
+                object : AdEventListener {
+                    override fun onReceiveAd(received: Ad) {
                         loadingRewarded = false
                         rewardedAd = ad
                         _state.update { it.copy(rewardedReady = true, loadingAd = false) }
                         onResult?.invoke(ad)
                     }
 
-                    override fun onAdFailedToLoad(error: LoadAdError) {
+                    override fun onFailedToReceiveAd(failed: Ad?) {
                         loadingRewarded = false
                         rewardedAd = null
                         _state.update { it.copy(rewardedReady = false, loadingAd = false) }
@@ -212,7 +207,7 @@ class AdManager(private val appContext: Context) {
             }
         }
         val ad = interstitialAd
-        if (activity == null || activity.isFinishing || ad == null) {
+        if (!sdkReady.get() || activity == null || activity.isFinishing || ad == null) {
             preloadInterstitial()
             proceedOnce()
             return
@@ -220,18 +215,25 @@ class AdManager(private val appContext: Context) {
         interstitialAd = null
         _state.update { it.copy(interstitialReady = false) }
         mainHandler.post {
-            ad.fullScreenContentCallback = object : FullScreenContentCallback() {
-                override fun onAdDismissedFullScreenContent() {
-                    preloadInterstitial()
-                    proceedOnce()
-                }
+            val shown = runCatching {
+                ad.showAd(
+                    object : AdDisplayListener {
+                        override fun adHidden(hidden: Ad) {
+                            preloadInterstitial()
+                            proceedOnce()
+                        }
 
-                override fun onAdFailedToShowFullScreenContent(adError: AdError) {
-                    preloadInterstitial()
-                    proceedOnce()
-                }
-            }
-            runCatching { ad.show(activity) }.onFailure {
+                        override fun adDisplayed(displayed: Ad) = Unit
+                        override fun adClicked(clicked: Ad) = Unit
+
+                        override fun adNotDisplayed(notDisplayed: Ad) {
+                            preloadInterstitial()
+                            proceedOnce()
+                        }
+                    },
+                )
+            }.getOrDefault(false)
+            if (!shown) {
                 preloadInterstitial()
                 proceedOnce()
             }
@@ -253,13 +255,17 @@ class AdManager(private val appContext: Context) {
             onUnlocked()
             return
         }
+        if (!sdkReady.get()) {
+            onUnavailable("No ad available right now (you may be offline).")
+            return
+        }
         if (activity == null || activity.isFinishing) {
             onUnavailable("No active window to show an ad right now.")
             return
         }
         val cached = rewardedAd
         if (cached != null) {
-            presentRewarded(activity, cached, onUnlocked, onDismissedWithoutReward, onUnavailable)
+            presentRewarded(cached, onUnlocked, onDismissedWithoutReward, onUnavailable)
             return
         }
         val settled = AtomicBoolean(false)
@@ -275,7 +281,7 @@ class AdManager(private val appContext: Context) {
                 mainHandler.removeCallbacks(timeout)
                 if (!settled.compareAndSet(false, true)) return@preloadRewarded
                 if (loaded != null && !activity.isFinishing) {
-                    presentRewarded(activity, loaded, onUnlocked, onDismissedWithoutReward, onUnavailable)
+                    presentRewarded(loaded, onUnlocked, onDismissedWithoutReward, onUnavailable)
                 } else {
                     onUnavailable("No ad available right now (you may be offline).")
                 }
@@ -284,8 +290,7 @@ class AdManager(private val appContext: Context) {
     }
 
     private fun presentRewarded(
-        activity: Activity,
-        ad: RewardedAd,
+        ad: StartAppAd,
         onUnlocked: () -> Unit,
         onDismissedWithoutReward: () -> Unit,
         onUnavailable: (String) -> Unit,
@@ -295,25 +300,31 @@ class AdManager(private val appContext: Context) {
         val earned = AtomicBoolean(false)
         val finished = AtomicBoolean(false)
         mainHandler.post {
-            ad.fullScreenContentCallback = object : FullScreenContentCallback() {
-                override fun onAdDismissedFullScreenContent() {
-                    preloadRewarded()
-                    if (!finished.compareAndSet(false, true)) return
-                    if (earned.get()) onUnlocked() else onDismissedWithoutReward()
-                }
-
-                override fun onAdFailedToShowFullScreenContent(adError: AdError) {
-                    preloadRewarded()
-                    if (!finished.compareAndSet(false, true)) return
-                    onUnavailable("Couldn't show the ad right now.")
-                }
+            ad.setVideoListener {
+                earned.set(true)
+                grant24hPass()
             }
-            runCatching {
-                ad.show(activity) {
-                    earned.set(true)
-                    grant24hPass()
-                }
-            }.onFailure {
+            val shown = runCatching {
+                ad.showAd(
+                    object : AdDisplayListener {
+                        override fun adHidden(hidden: Ad) {
+                            preloadRewarded()
+                            if (!finished.compareAndSet(false, true)) return
+                            if (earned.get()) onUnlocked() else onDismissedWithoutReward()
+                        }
+
+                        override fun adDisplayed(displayed: Ad) = Unit
+                        override fun adClicked(clicked: Ad) = Unit
+
+                        override fun adNotDisplayed(notDisplayed: Ad) {
+                            preloadRewarded()
+                            if (!finished.compareAndSet(false, true)) return
+                            onUnavailable("Couldn't show the ad right now.")
+                        }
+                    },
+                )
+            }.getOrDefault(false)
+            if (!shown) {
                 preloadRewarded()
                 if (finished.compareAndSet(false, true)) {
                     onUnavailable("Couldn't show the ad right now.")

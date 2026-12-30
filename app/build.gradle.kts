@@ -18,16 +18,11 @@ val releaseStoreFile = (keystoreProperties.getProperty("storeFile")
     ?.let { rootProject.file(it) }
     ?.takeIf { it.exists() }
 
-// Google's official Android AdMob test IDs. Debug builds ALWAYS use test IDs
-// so testing never risks invalid-traffic policy issues. Release builds read
-// ADMOB_* environment variables (from GitHub Actions secrets/vars) and fall
-// back to test IDs if unset.
-val admobTestAppId = "ca-app-pub-3940256099942544~3347511713"
-val admobTestInterstitialId = "ca-app-pub-3940256099942544/1033173712"
-val admobTestRewardedId = "ca-app-pub-3940256099942544/5224354917"
-val releaseAdmobAppId = System.getenv("ADMOB_APP_ID")?.takeIf { it.isNotBlank() } ?: admobTestAppId
-val releaseAdmobInterstitialId = System.getenv("ADMOB_INTERSTITIAL_ID")?.takeIf { it.isNotBlank() } ?: admobTestInterstitialId
-val releaseAdmobRewardedId = System.getenv("ADMOB_REWARDED_ID")?.takeIf { it.isNotBlank() } ?: admobTestRewardedId
+// Start.io (StartApp) App ID. Debug builds always enable test ads so testing
+// never generates live ad traffic. Release builds read STARTIO_APP_ID from
+// GitHub Actions secrets; if unset, ads stay cleanly disabled.
+val startioDebugAppId = "205489527"
+val releaseStartioAppId = System.getenv("STARTIO_APP_ID")?.takeIf { it.isNotBlank() } ?: ""
 
 android {
     namespace = "com.pocketcode.app"
@@ -64,16 +59,14 @@ android {
 
     buildTypes {
         debug {
-            manifestPlaceholders["admobAppId"] = admobTestAppId
-            buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$admobTestInterstitialId\"")
-            buildConfigField("String", "ADMOB_REWARDED_ID", "\"$admobTestRewardedId\"")
+            buildConfigField("String", "STARTIO_APP_ID", "\"$startioDebugAppId\"")
+            buildConfigField("Boolean", "STARTIO_TEST_ADS", "true")
         }
         release {
             // Fall back to the debug key so CI releases stay installable without secrets.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
-            manifestPlaceholders["admobAppId"] = releaseAdmobAppId
-            buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$releaseAdmobInterstitialId\"")
-            buildConfigField("String", "ADMOB_REWARDED_ID", "\"$releaseAdmobRewardedId\"")
+            buildConfigField("String", "STARTIO_APP_ID", "\"$releaseStartioAppId\"")
+            buildConfigField("Boolean", "STARTIO_TEST_ADS", "false")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -156,8 +149,8 @@ dependencies {
         exclude(group = "com.github.termux.termux-app", module = "terminal-emulator")
     }                                                     // Apache-2.0
 
-    // Google AdMob (update download interstitial + optional 24h rewarded pass).
-    implementation("com.google.android.gms:play-services-ads:23.6.0")
+    // Start.io (update download interstitial + optional 24h rewarded pass; works without Play Store).
+    implementation("com.startapp:inapp-sdk:5.2.6")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
