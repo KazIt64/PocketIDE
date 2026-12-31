@@ -66,4 +66,21 @@ class AdPassPolicyTest {
         assertFalse(CodeCoinPolicy.canAffordCreateTemplate(balance))
         assertEquals(null, CodeCoinPolicy.spendForCreateTemplate(balance))
     }
+
+    @Test
+    fun formatLoadErrorHidesInternalUrlsAndMaps204NoFill() {
+        val noFill = AdManager.formatLoadError(
+            "GET https://sdk-exchange.startappservice.com/1.5/gethtmlad, status 204, retry",
+        )
+        assertFalse(noFill.contains("http"))
+        assertFalse(noFill.contains("204"))
+        assertTrue(noFill.contains("No ads available"))
+
+        val netErr = AdManager.formatLoadError("java.net.UnknownHostException: sdk-exchange.startappservice.com")
+        assertFalse(netErr.contains("startappservice"))
+        assertTrue(netErr.contains("Private DNS"))
+
+        val fallback = AdManager.formatLoadError(null)
+        assertTrue(fallback.contains("No ads available"))
+    }
 }

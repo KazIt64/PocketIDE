@@ -174,21 +174,18 @@ jobs:
 
           ### What's New in v${VERSION}
 
-          #### Auto-Indent for All Supported Languages
-          - Added Enter-key auto-indentation across all supported languages: JavaScript/TypeScript/JSX/TSX, Python, Java, Kotlin, C/C++, C#, Rust, Go, PHP, CSS, JSON, Swing Form, HTML, XML, YAML, SQL, and Lua
-          - Added smart pair-splitting on Enter between \`{|}\`, \`[|]\`, \`(|)\`, and \`<tag>|</tag>\`, respecting your configured tab size
-
-          #### Start.io Ad Reliability Fix
-          - Fixed *"No ad available right now"* errors on slower networks and low-fill devices by raising the ad load timeout (5s → 15s), coalescing in-flight preloads, and falling back to full-screen ads when rewarded video inventory is empty
-          - Added \`AD_ID\` manifest permission for Android 13+ ad fill and clearer error messages when a connection or ad blocker prevents loading
+          #### Start.io Ad Fill & Error Handling Improvements
+          - Waits for Start.io SDK initialization to finish before requesting the first ad (with an offline fallback), avoiding early no-fill races
+          - Expanded ad fallback chain across all three Start.io full-screen demand pools (\`REWARDED_VIDEO\` → \`VIDEO\` → \`AUTOMATIC\`) for better fill on low-inventory devices
+          - Replaced raw Start.io \`status 204\` / exchange URL errors with clean user-facing messages and restored the **Continue without ad** option on the 24-hour Pass prompt
 
           ### Updating from older versions
 
-          - **Already on v1.8.1, v1.8.2, or v2.0.0:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over your existing copy.
+          - **Already on v1.8.1–v2.0.1:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over your existing copy.
           - **On v1.7.0 or v1.8.0:** Those earlier builds used temporary CI keys, so uninstall the older copy once before installing \`pocket-code-${TAG}.apk\`. Project files stay safe in device storage.
 
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
-          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v2.0.0...${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v2.0.1...${TAG}
           EOF
           if [ "${SIGNING_ENABLED:-false}" != "true" ]; then
             printf '\n> **Signing note:** This build used the temporary debug signing fallback (certificate SHA-256 `%s`). Future updates signed with a different key will require a one-time manual reinstall.\n' "$SIGNING_SHA256" >> release-notes.md

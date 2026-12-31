@@ -746,9 +746,9 @@ fun AdPassDialog(vm: MainViewModel, state: MainUiState) {
                     height = 42.dp,
                 )
                 Spacer(Modifier.weight(1f))
-                if (!error.isNullOrBlank() && error.contains("offline", ignoreCase = true)) {
+                if (!error.isNullOrBlank() && !error.startsWith("Watch the full")) {
                     PocketButton(
-                        text = "Continue offline",
+                        text = "Continue without ad",
                         onClick = { vm.continueWithoutAdOffline() },
                         height = 42.dp,
                     )

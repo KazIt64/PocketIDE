@@ -123,6 +123,7 @@ class AdManager(private val appContext: Context) {
     private var rewardedAdIsVideo: Boolean = true
     private var loadingRewarded: Boolean = false
     private val rewardedWaiters = mutableListOf<(StartAppAd?, Boolean, String?) -> Unit>()
+    private val initWaiters = mutableListOf<(Boolean) -> Unit>()
 
     private val _state = MutableStateFlow(buildInitialState())
     val state: StateFlow<AdUiState> = _state.asStateFlow()
@@ -159,12 +160,16 @@ class AdManager(private val appContext: Context) {
         if (!initializing.compareAndSet(false, true)) return
         val runInit = {
             runCatching {
-                StartAppSDK.initParams(appContext, appId).init()
+                StartAppSDK.initParams(appContext, appId)
+                    .setCallback { mainHandler.post { onSdkInitialized() } }
+                    .init()
                 StartAppSDK.setTestAdsEnabled(BuildConfig.STARTIO_TEST_ADS)
-                sdkReady.set(true)
+                // Offline/slow fallback so ad callers never hang waiting for init metadata.
+                mainHandler.postDelayed({ onSdkInitialized() }, INIT_CALLBACK_FALLBACK_MS)
             }.onFailure { err ->
                 Log.w(TAG, "Start.io init failed", err)
                 initializing.set(false)
+                flushInitWaiters(ready = false)
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -172,6 +177,18 @@ class AdManager(private val appContext: Context) {
         } else {
             mainHandler.post { runInit() }
         }
+    }
+
+    private fun onSdkInitialized() {
+        if (sdkReady.compareAndSet(false, true)) {
+            flushInitWaiters(ready = true)
+        }
+    }
+
+    private fun flushInitWaiters(ready: Boolean) {
+        val waiters = initWaiters.toList()
+        initWaiters.clear()
+        waiters.forEach { it(ready) }
     }
 
     fun refreshPassState(): Boolean {
@@ -253,12 +270,24 @@ class AdManager(private val appContext: Context) {
         adContext: Context = appContext,
         onResult: ((StartAppAd?, Boolean, String?) -> Unit)? = null,
     ) {
-        val runOnMain = {
+        val runOnMain: () -> Unit = {
             if (!sdkReady.get()) {
-                initialize()
-            }
-            if (!sdkReady.get()) {
-                onResult?.invoke(null, false, "Ads are not configured in this build.")
+                if (BuildConfig.STARTIO_APP_ID.isBlank()) {
+                    onResult?.invoke(null, false, "Ads are not configured in this build.")
+                } else {
+                    if (onResult != null) {
+                        _state.update { it.copy(loadingAd = true) }
+                    }
+                    initWaiters += { ready ->
+                        if (ready) {
+                            preloadRewarded(adContext, onResult)
+                        } else {
+                            _state.update { it.copy(loadingAd = false) }
+                            onResult?.invoke(null, false, null)
+                        }
+                    }
+                    initialize()
+                }
             } else {
                 val existing = rewardedAd
                 if (existing != null) {
@@ -270,7 +299,7 @@ class AdManager(private val appContext: Context) {
                     }
                     if (!loadingRewarded) {
                         loadingRewarded = true
-                        loadRewardedInternal(adContext, StartAppAd.AdMode.REWARDED_VIDEO, allowFallback = true)
+                        loadRewardedFromChain(adContext, modeIndex = 0)
                     }
                 }
             }
@@ -282,11 +311,8 @@ class AdManager(private val appContext: Context) {
         }
     }
 
-    private fun loadRewardedInternal(
-        adContext: Context,
-        mode: StartAppAd.AdMode,
-        allowFallback: Boolean,
-    ) {
+    private fun loadRewardedFromChain(adContext: Context, modeIndex: Int) {
+        val mode = REWARDED_FALLBACK_CHAIN[modeIndex]
         runCatching {
             val ad = StartAppAd(adContext)
             ad.loadAd(
@@ -308,10 +334,10 @@ class AdManager(private val appContext: Context) {
                         val reason = failed?.errorMessage
                         Log.w(TAG, "loadAd($mode) failed: $reason")
                         mainHandler.post {
-                            if (allowFallback) {
-                                // Start.io rewarded video fill can be empty on some devices/regions;
-                                // fall back to a full-screen ad so users can still earn their reward.
-                                loadRewardedInternal(adContext, StartAppAd.AdMode.AUTOMATIC, allowFallback = false)
+                            val nextIndex = modeIndex + 1
+                            if (nextIndex < REWARDED_FALLBACK_CHAIN.size) {
+                                // Try the next Start.io demand pool (REWARDED_VIDEO -> VIDEO -> AUTOMATIC).
+                                loadRewardedFromChain(adContext, nextIndex)
                                 return@post
                             }
                             loadingRewarded = false
@@ -430,10 +456,7 @@ class AdManager(private val appContext: Context) {
             return
         }
         mainHandler.post {
-            if (!sdkReady.get()) {
-                initialize()
-            }
-            if (!sdkReady.get()) {
+            if (BuildConfig.STARTIO_APP_ID.isBlank()) {
                 onUnavailable("Ads are unavailable in this build.")
                 return@post
             }
@@ -521,20 +544,6 @@ class AdManager(private val appContext: Context) {
         }
     }
 
-    private fun formatLoadError(reason: String?): String {
-        val clean = reason?.trim().orEmpty()
-        return when {
-            clean.contains("Empty Response", ignoreCase = true) ||
-                clean.contains("NO_FILL", ignoreCase = true) ||
-                clean.contains("No fill", ignoreCase = true) ->
-                "No ad available in your region right now. Try again in a moment."
-            clean.isNotEmpty() ->
-                "Couldn't load an ad ($clean). Check your connection or ad blocker."
-            else ->
-                "No ad available right now. Check your connection or Private DNS/ad blocker."
-        }
-    }
-
     private fun grant24hPass() {
         val now = System.currentTimeMillis()
         val exp = AdPassPolicy.grantExpiry(now)
@@ -594,7 +603,34 @@ class AdManager(private val appContext: Context) {
         private const val PREFS_NAME = "pocket_ads"
         private const val KEY_PASS_EXPIRES = "pass_expires_at"
         private const val KEY_CODE_COINS_TENTHS = "code_coins_tenths"
+        private const val INIT_CALLBACK_FALLBACK_MS = 1_500L
         private const val ON_DEMAND_TIMEOUT_MS = 15_000L
+        private val REWARDED_FALLBACK_CHAIN = listOf(
+            StartAppAd.AdMode.REWARDED_VIDEO,
+            StartAppAd.AdMode.VIDEO,
+            StartAppAd.AdMode.AUTOMATIC,
+        )
+
+        /** Maps raw Start.io SDK error strings into user-friendly copy without exposing internal URLs. */
+        fun formatLoadError(reason: String?): String {
+            val clean = reason?.trim().orEmpty()
+            return when {
+                clean.contains("status 204", ignoreCase = true) ||
+                    clean.contains("204", ignoreCase = true) && clean.contains("startapp", ignoreCase = true) ||
+                    clean.contains("Empty Response", ignoreCase = true) ||
+                    clean.contains("NO_FILL", ignoreCase = true) ||
+                    clean.contains("No fill", ignoreCase = true) ->
+                    "No ads available right now. Please try again in a minute."
+                clean.contains("UnknownHost", ignoreCase = true) ||
+                    clean.contains("ConnectException", ignoreCase = true) ||
+                    clean.contains("SocketTimeout", ignoreCase = true) ||
+                    clean.contains("SSL", ignoreCase = true) ||
+                    clean.contains("network", ignoreCase = true) ->
+                    "Couldn't reach the ad server. Check your internet connection or Private DNS/ad blocker."
+                else ->
+                    "No ads available right now. Check your connection or try again in a minute."
+            }
+        }
     }
 }
 
