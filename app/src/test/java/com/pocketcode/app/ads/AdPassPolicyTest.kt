@@ -80,6 +80,12 @@ class AdPassPolicyTest {
         assertFalse(netErr.contains("startappservice"))
         assertTrue(netErr.contains("Private DNS"))
 
+        val unityNoFill = AdManager.formatLoadError("NO_FILL: Unity Ads failed to load for BP_Rewarded_Android")
+        assertTrue(unityNoFill.contains("No ads available"))
+
+        val unityTimeout = AdManager.formatLoadError("TIMEOUT: request timed out")
+        assertTrue(unityTimeout.contains("Private DNS"))
+
         val fallback = AdManager.formatLoadError(null)
         assertTrue(fallback.contains("No ads available"))
     }

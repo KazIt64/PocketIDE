@@ -12,6 +12,11 @@ import com.startapp.sdk.adsbase.StartAppAd
 import com.startapp.sdk.adsbase.StartAppSDK
 import com.startapp.sdk.adsbase.adlisteners.AdDisplayListener
 import com.startapp.sdk.adsbase.adlisteners.AdEventListener
+import com.unity3d.ads.IUnityAdsInitializationListener
+import com.unity3d.ads.IUnityAdsLoadListener
+import com.unity3d.ads.IUnityAdsShowListener
+import com.unity3d.ads.UnityAds
+import com.unity3d.ads.UnityAdsShowOptions
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -102,10 +107,10 @@ data class AdUiState(
 }
 
 /**
- * Thin Start.io (StartApp) controller for PocketIDE's placements:
+ * Ad waterfall controller (Start.io primary + Unity Ads fallback) for PocketIDE:
  * 1. Closeable Interstitial before downloading an app update (always falls through if unavailable).
  * 2. Optional Rewarded Video granting a 24-hour pass for Swing Java Export & Wi-Fi QR Share.
- * 3. CodeCoins wallet (10.0 starter, -0.5 per folder open, +2.0 per Rewarded Video).
+ * 3. CodeCoins wallet (10.0 starter, -0.5 per folder open, -1.5 per template, +2.0 per Rewarded Ad).
  */
 class AdManager(private val appContext: Context) {
 
@@ -113,6 +118,8 @@ class AdManager(private val appContext: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val initializing = AtomicBoolean(false)
     private val sdkReady = AtomicBoolean(false)
+    private val unityInitializing = AtomicBoolean(false)
+    private val unityReady = AtomicBoolean(false)
 
     @Volatile
     private var interstitialAd: StartAppAd? = null
@@ -124,6 +131,11 @@ class AdManager(private val appContext: Context) {
     private var loadingRewarded: Boolean = false
     private val rewardedWaiters = mutableListOf<(StartAppAd?, Boolean, String?) -> Unit>()
     private val initWaiters = mutableListOf<(Boolean) -> Unit>()
+
+    private var unityLoadedPlacement: String? = null
+    private var loadingUnity: Boolean = false
+    private val unityWaiters = mutableListOf<(String?, String?) -> Unit>()
+    private val unityInitWaiters = mutableListOf<(Boolean) -> Unit>()
 
     private val _state = MutableStateFlow(buildInitialState())
     val state: StateFlow<AdUiState> = _state.asStateFlow()
@@ -149,12 +161,15 @@ class AdManager(private val appContext: Context) {
         )
     }
 
-    /** Initializes Start.io SDK lazily without eagerly spinning up background ad WebViews while coding. */
+    /** Initializes Start.io and Unity Ads SDKs lazily without eagerly spinning up ad WebViews while coding. */
     fun initialize() {
-        if (sdkReady.get()) {
-            refreshPassState()
-            return
-        }
+        refreshPassState()
+        initStartIo()
+        initUnity()
+    }
+
+    private fun initStartIo() {
+        if (sdkReady.get()) return
         val appId = BuildConfig.STARTIO_APP_ID
         if (appId.isBlank()) return
         if (!initializing.compareAndSet(false, true)) return
@@ -179,6 +194,51 @@ class AdManager(private val appContext: Context) {
         }
     }
 
+    private fun initUnity() {
+        if (unityReady.get()) return
+        val gameId = BuildConfig.UNITY_GAME_ID
+        if (gameId.isBlank()) return
+        if (runCatching { UnityAds.isInitialized }.getOrDefault(false)) {
+            onUnityInitialized()
+            return
+        }
+        if (!unityInitializing.compareAndSet(false, true)) return
+        val runInit = {
+            runCatching {
+                UnityAds.initialize(
+                    appContext,
+                    gameId,
+                    BuildConfig.UNITY_TEST_MODE,
+                    object : IUnityAdsInitializationListener {
+                        override fun onInitializationComplete() {
+                            mainHandler.post { onUnityInitialized() }
+                        }
+
+                        override fun onInitializationFailed(
+                            error: UnityAds.UnityAdsInitializationError?,
+                            message: String?,
+                        ) {
+                            Log.w(TAG, "Unity Ads init failed ($error): $message")
+                            mainHandler.post {
+                                unityInitializing.set(false)
+                                flushUnityInitWaiters(ready = false)
+                            }
+                        }
+                    },
+                )
+            }.onFailure { err ->
+                Log.w(TAG, "Unity Ads init threw", err)
+                unityInitializing.set(false)
+                flushUnityInitWaiters(ready = false)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runInit()
+        } else {
+            mainHandler.post { runInit() }
+        }
+    }
+
     private fun onSdkInitialized() {
         if (sdkReady.compareAndSet(false, true)) {
             flushInitWaiters(ready = true)
@@ -188,6 +248,18 @@ class AdManager(private val appContext: Context) {
     private fun flushInitWaiters(ready: Boolean) {
         val waiters = initWaiters.toList()
         initWaiters.clear()
+        waiters.forEach { it(ready) }
+    }
+
+    private fun onUnityInitialized() {
+        if (unityReady.compareAndSet(false, true)) {
+            flushUnityInitWaiters(ready = true)
+        }
+    }
+
+    private fun flushUnityInitWaiters(ready: Boolean) {
+        val waiters = unityInitWaiters.toList()
+        unityInitWaiters.clear()
         waiters.forEach { it(ready) }
     }
 
@@ -271,23 +343,28 @@ class AdManager(private val appContext: Context) {
         onResult: ((StartAppAd?, Boolean, String?) -> Unit)? = null,
     ) {
         val runOnMain: () -> Unit = {
-            if (!sdkReady.get()) {
-                if (BuildConfig.STARTIO_APP_ID.isBlank()) {
-                    onResult?.invoke(null, false, "Ads are not configured in this build.")
+            if (BuildConfig.STARTIO_APP_ID.isBlank()) {
+                if (onResult != null) {
+                    onResult(null, false, null)
                 } else {
-                    if (onResult != null) {
-                        _state.update { it.copy(loadingAd = true) }
-                    }
-                    initWaiters += { ready ->
-                        if (ready) {
-                            preloadRewarded(adContext, onResult)
+                    preloadUnityRewarded()
+                }
+            } else if (!sdkReady.get()) {
+                if (onResult != null) {
+                    _state.update { it.copy(loadingAd = true) }
+                }
+                initWaiters += { ready ->
+                    if (ready) {
+                        preloadRewarded(adContext, onResult)
+                    } else {
+                        if (onResult != null) {
+                            onResult(null, false, null)
                         } else {
-                            _state.update { it.copy(loadingAd = false) }
-                            onResult?.invoke(null, false, null)
+                            preloadUnityRewarded()
                         }
                     }
-                    initialize()
                 }
+                initStartIo()
             } else {
                 val existing = rewardedAd
                 if (existing != null) {
@@ -342,10 +419,15 @@ class AdManager(private val appContext: Context) {
                             }
                             loadingRewarded = false
                             rewardedAd = null
-                            _state.update { it.copy(rewardedReady = false, loadingAd = false) }
                             val waiters = rewardedWaiters.toList()
                             rewardedWaiters.clear()
-                            waiters.forEach { it(null, false, reason) }
+                            if (waiters.isEmpty()) {
+                                _state.update { it.copy(rewardedReady = unityLoadedPlacement != null, loadingAd = false) }
+                                // Pre-warm Unity Ads in the background so the next Watch Ad tap opens instantly.
+                                preloadUnityRewarded()
+                            } else {
+                                waiters.forEach { it(null, false, reason) }
+                            }
                         }
                     }
                 },
@@ -354,10 +436,109 @@ class AdManager(private val appContext: Context) {
             Log.w(TAG, "loadAd($mode) threw", err)
             mainHandler.post {
                 loadingRewarded = false
-                _state.update { it.copy(loadingAd = false) }
                 val waiters = rewardedWaiters.toList()
                 rewardedWaiters.clear()
-                waiters.forEach { it(null, false, err.message) }
+                if (waiters.isEmpty()) {
+                    _state.update { it.copy(loadingAd = false) }
+                    preloadUnityRewarded()
+                } else {
+                    waiters.forEach { it(null, false, err.message) }
+                }
+            }
+        }
+    }
+
+    private fun preloadUnityRewarded(onResult: ((String?, String?) -> Unit)? = null) {
+        val runOnMain: () -> Unit = {
+            if (BuildConfig.UNITY_GAME_ID.isBlank()) {
+                onResult?.invoke(null, null)
+            } else if (!unityReady.get()) {
+                if (onResult != null) {
+                    _state.update { it.copy(loadingAd = true) }
+                }
+                unityInitWaiters += { ready ->
+                    if (ready) {
+                        preloadUnityRewarded(onResult)
+                    } else {
+                        if (onResult != null) {
+                            _state.update { it.copy(loadingAd = false) }
+                            onResult(null, null)
+                        }
+                    }
+                }
+                initUnity()
+            } else {
+                val cached = unityLoadedPlacement
+                if (cached != null) {
+                    onResult?.invoke(cached, null)
+                } else {
+                    if (onResult != null) {
+                        unityWaiters += onResult
+                        _state.update { it.copy(loadingAd = true) }
+                    }
+                    if (!loadingUnity) {
+                        loadingUnity = true
+                        loadUnityFromChain(placementIndex = 0)
+                    }
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runOnMain()
+        } else {
+            mainHandler.post { runOnMain() }
+        }
+    }
+
+    private fun loadUnityFromChain(placementIndex: Int) {
+        val placementId = UNITY_FALLBACK_CHAIN[placementIndex]
+        runCatching {
+            UnityAds.load(
+                placementId,
+                object : IUnityAdsLoadListener {
+                    override fun onUnityAdsAdLoaded(loadedId: String?) {
+                        val id = loadedId ?: placementId
+                        mainHandler.post {
+                            loadingUnity = false
+                            unityLoadedPlacement = id
+                            _state.update { it.copy(rewardedReady = true, loadingAd = false) }
+                            val waiters = unityWaiters.toList()
+                            unityWaiters.clear()
+                            waiters.forEach { it(id, null) }
+                        }
+                    }
+
+                    override fun onUnityAdsFailedToLoad(
+                        failedId: String?,
+                        error: UnityAds.UnityAdsLoadError?,
+                        message: String?,
+                    ) {
+                        val reason = "$error: ${message.orEmpty()}".trim()
+                        Log.w(TAG, "Unity load($placementId) failed: $reason")
+                        mainHandler.post {
+                            val nextIndex = placementIndex + 1
+                            if (nextIndex < UNITY_FALLBACK_CHAIN.size) {
+                                loadUnityFromChain(nextIndex)
+                                return@post
+                            }
+                            loadingUnity = false
+                            unityLoadedPlacement = null
+                            _state.update { it.copy(rewardedReady = rewardedAd != null, loadingAd = false) }
+                            val waiters = unityWaiters.toList()
+                            unityWaiters.clear()
+                            waiters.forEach { it(null, reason) }
+                        }
+                    }
+                },
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "Unity load($placementId) threw", err)
+            mainHandler.post {
+                loadingUnity = false
+                _state.update { it.copy(loadingAd = false) }
+                val waiters = unityWaiters.toList()
+                unityWaiters.clear()
+                waiters.forEach { it(null, err.message) }
             }
         }
     }
@@ -456,32 +637,124 @@ class AdManager(private val appContext: Context) {
             return
         }
         mainHandler.post {
-            if (BuildConfig.STARTIO_APP_ID.isBlank()) {
+            if (BuildConfig.STARTIO_APP_ID.isBlank() && BuildConfig.UNITY_GAME_ID.isBlank()) {
                 onUnavailable("Ads are unavailable in this build.")
                 return@post
             }
-            val cached = rewardedAd
-            if (cached != null) {
-                presentRewarded(cached, rewardedAdIsVideo, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
+            val cachedStartIo = rewardedAd
+            if (cachedStartIo != null) {
+                presentRewarded(cachedStartIo, rewardedAdIsVideo, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
+                return@post
+            }
+            val cachedUnity = unityLoadedPlacement
+            if (cachedUnity != null) {
+                presentUnityRewarded(activity, cachedUnity, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
                 return@post
             }
             val settled = AtomicBoolean(false)
             val timeout = Runnable {
                 if (settled.compareAndSet(false, true)) {
                     loadingRewarded = false
+                    loadingUnity = false
                     rewardedWaiters.clear()
+                    unityWaiters.clear()
                     _state.update { it.copy(loadingAd = false) }
                     onUnavailable("Ad timed out while loading. Check your connection or Private DNS/ad blocker and try again.")
                 }
             }
             mainHandler.postDelayed(timeout, ON_DEMAND_TIMEOUT_MS)
-            preloadRewarded(adContext = activity) { loaded, isVideo, reason ->
-                mainHandler.removeCallbacks(timeout)
-                if (!settled.compareAndSet(false, true)) return@preloadRewarded
+            // Waterfall: try Start.io first, then automatically fall back to Unity Ads on no-fill.
+            preloadRewarded(adContext = activity) { loaded, isVideo, startIoReason ->
+                if (settled.get()) return@preloadRewarded
                 if (loaded != null && !activity.isFinishing) {
-                    presentRewarded(loaded, isVideo, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
-                } else {
-                    onUnavailable(formatLoadError(reason))
+                    mainHandler.removeCallbacks(timeout)
+                    if (settled.compareAndSet(false, true)) {
+                        presentRewarded(loaded, isVideo, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
+                    }
+                    return@preloadRewarded
+                }
+                if (BuildConfig.UNITY_GAME_ID.isBlank()) {
+                    mainHandler.removeCallbacks(timeout)
+                    if (settled.compareAndSet(false, true)) {
+                        _state.update { it.copy(loadingAd = false) }
+                        onUnavailable(formatLoadError(startIoReason))
+                    }
+                    return@preloadRewarded
+                }
+                preloadUnityRewarded { placementId, unityReason ->
+                    mainHandler.removeCallbacks(timeout)
+                    if (!settled.compareAndSet(false, true)) return@preloadUnityRewarded
+                    if (placementId != null && !activity.isFinishing) {
+                        presentUnityRewarded(activity, placementId, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
+                    } else {
+                        _state.update { it.copy(loadingAd = false) }
+                        onUnavailable(formatLoadError(unityReason ?: startIoReason))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun presentUnityRewarded(
+        activity: Activity,
+        placementId: String,
+        onReward: () -> Unit,
+        onAfterEarned: () -> Unit,
+        onDismissedWithoutReward: () -> Unit,
+        onUnavailable: (String) -> Unit,
+    ) {
+        unityLoadedPlacement = null
+        _state.update { it.copy(rewardedReady = rewardedAd != null, loadingAd = false) }
+        val isRewardedPlacement = (placementId == UNITY_REWARDED_PLACEMENT)
+        val finished = AtomicBoolean(false)
+        mainHandler.post {
+            runCatching {
+                UnityAds.show(
+                    activity,
+                    placementId,
+                    UnityAdsShowOptions(),
+                    object : IUnityAdsShowListener {
+                        override fun onUnityAdsShowFailure(
+                            id: String?,
+                            error: UnityAds.UnityAdsShowError?,
+                            message: String?,
+                        ) {
+                            Log.w(TAG, "Unity show($placementId) failed ($error): $message")
+                            mainHandler.post {
+                                preloadRewarded()
+                                if (finished.compareAndSet(false, true)) {
+                                    onUnavailable("Couldn't show the ad right now.")
+                                }
+                            }
+                        }
+
+                        override fun onUnityAdsShowStart(id: String?) = Unit
+                        override fun onUnityAdsShowClick(id: String?) = Unit
+
+                        override fun onUnityAdsShowComplete(
+                            id: String?,
+                            state: UnityAds.UnityAdsShowCompletionState?,
+                        ) {
+                            mainHandler.post {
+                                preloadRewarded()
+                                if (!finished.compareAndSet(false, true)) return@post
+                                val earned = !isRewardedPlacement ||
+                                    state == UnityAds.UnityAdsShowCompletionState.COMPLETED
+                                if (earned) {
+                                    onReward()
+                                    onAfterEarned()
+                                } else {
+                                    onDismissedWithoutReward()
+                                }
+                            }
+                        }
+                    },
+                )
+            }.onFailure { err ->
+                Log.w(TAG, "Unity show($placementId) threw", err)
+                preloadRewarded()
+                if (finished.compareAndSet(false, true)) {
+                    onUnavailable("Couldn't show the ad right now.")
                 }
             }
         }
@@ -604,19 +877,25 @@ class AdManager(private val appContext: Context) {
         private const val KEY_PASS_EXPIRES = "pass_expires_at"
         private const val KEY_CODE_COINS_TENTHS = "code_coins_tenths"
         private const val INIT_CALLBACK_FALLBACK_MS = 1_500L
-        private const val ON_DEMAND_TIMEOUT_MS = 15_000L
+        private const val ON_DEMAND_TIMEOUT_MS = 20_000L
+        private const val UNITY_REWARDED_PLACEMENT = "BP_Rewarded_Android"
+        private const val UNITY_INTERSTITIAL_PLACEMENT = "BP_Interstitial_Android"
         private val REWARDED_FALLBACK_CHAIN = listOf(
             StartAppAd.AdMode.REWARDED_VIDEO,
             StartAppAd.AdMode.VIDEO,
             StartAppAd.AdMode.AUTOMATIC,
         )
+        private val UNITY_FALLBACK_CHAIN = listOf(
+            UNITY_REWARDED_PLACEMENT,
+            UNITY_INTERSTITIAL_PLACEMENT,
+        )
 
-        /** Maps raw Start.io SDK error strings into user-friendly copy without exposing internal URLs. */
+        /** Maps raw Start.io / Unity Ads error strings into user-friendly copy without exposing internal URLs. */
         fun formatLoadError(reason: String?): String {
             val clean = reason?.trim().orEmpty()
             return when {
                 clean.contains("status 204", ignoreCase = true) ||
-                    clean.contains("204", ignoreCase = true) && clean.contains("startapp", ignoreCase = true) ||
+                    (clean.contains("204", ignoreCase = true) && clean.contains("startapp", ignoreCase = true)) ||
                     clean.contains("Empty Response", ignoreCase = true) ||
                     clean.contains("NO_FILL", ignoreCase = true) ||
                     clean.contains("No fill", ignoreCase = true) ->
@@ -624,6 +903,8 @@ class AdManager(private val appContext: Context) {
                 clean.contains("UnknownHost", ignoreCase = true) ||
                     clean.contains("ConnectException", ignoreCase = true) ||
                     clean.contains("SocketTimeout", ignoreCase = true) ||
+                    clean.contains("TIMEOUT", ignoreCase = true) ||
+                    clean.contains("NO_INTERNET", ignoreCase = true) ||
                     clean.contains("SSL", ignoreCase = true) ||
                     clean.contains("network", ignoreCase = true) ->
                     "Couldn't reach the ad server. Check your internet connection or Private DNS/ad blocker."

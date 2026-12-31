@@ -81,6 +81,7 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           STARTIO_APP_ID: ${{ secrets.STARTIO_APP_ID }}
+          UNITY_GAME_ID: ${{ secrets.UNITY_GAME_ID }}
         run: ./gradlew assembleRelease --console=plain
 
       - name: Verify native library page alignment
@@ -174,18 +175,17 @@ jobs:
 
           ### What's New in v${VERSION}
 
-          #### Start.io Ad Fill & Error Handling Improvements
-          - Waits for Start.io SDK initialization to finish before requesting the first ad (with an offline fallback), avoiding early no-fill races
-          - Expanded ad fallback chain across all three Start.io full-screen demand pools (\`REWARDED_VIDEO\` → \`VIDEO\` → \`AUTOMATIC\`) for better fill on low-inventory devices
-          - Replaced raw Start.io \`status 204\` / exchange URL errors with clean user-facing messages and restored the **Continue without ad** option on the 24-hour Pass prompt
+          #### Start.io + Unity Ads Fallback Waterfall
+          - Added **Unity Ads** as an automatic fallback whenever Start.io has no fill, tapping a second independent ad pool so users can earn CodeCoins and unlock the 24-hour Pass reliably
+          - Pre-warms Unity Ads in the background if Start.io preload returns no fill so tapping **Watch ad** opens faster
 
           ### Updating from older versions
 
-          - **Already on v1.8.1–v2.0.1:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over your existing copy.
+          - **Already on v1.8.1–v2.0.2:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over your existing copy.
           - **On v1.7.0 or v1.8.0:** Those earlier builds used temporary CI keys, so uninstall the older copy once before installing \`pocket-code-${TAG}.apk\`. Project files stay safe in device storage.
 
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
-          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v2.0.1...${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v2.0.2...${TAG}
           EOF
           if [ "${SIGNING_ENABLED:-false}" != "true" ]; then
             printf '\n> **Signing note:** This build used the temporary debug signing fallback (certificate SHA-256 `%s`). Future updates signed with a different key will require a one-time manual reinstall.\n' "$SIGNING_SHA256" >> release-notes.md

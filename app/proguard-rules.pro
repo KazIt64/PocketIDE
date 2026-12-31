@@ -38,3 +38,7 @@
 # Start.io (StartApp) In-App SDK
 -keep class com.startapp.** { *; }
 -dontwarn com.startapp.**
+
+# Unity Ads SDK
+-keep class com.unity3d.** { *; }
+-dontwarn com.unity3d.**
