@@ -18,13 +18,12 @@ val releaseStoreFile = (keystoreProperties.getProperty("storeFile")
     ?.let { rootProject.file(it) }
     ?.takeIf { it.exists() }
 
-// Start.io (StartApp) & Unity Ads IDs. Debug builds always enable test ads so testing
-// never generates live ad traffic. Release builds read IDs from GitHub Actions secrets;
-// if unset, that network stays cleanly disabled.
+// Start.io (StartApp) & Unity LevelPlay keys. Debug builds use Start.io test ads only
+// so local testing never generates live ad traffic. Release builds read secrets from
+// GitHub Actions; if unset, that network stays cleanly disabled.
 val startioDebugAppId = "205489527"
 val releaseStartioAppId = System.getenv("STARTIO_APP_ID")?.takeIf { it.isNotBlank() } ?: ""
-val unityDebugGameId = "800572434"
-val releaseUnityGameId = System.getenv("UNITY_GAME_ID")?.takeIf { it.isNotBlank() } ?: ""
+val releaseLevelPlayAppKey = System.getenv("LEVELPLAY_APP_KEY")?.takeIf { it.isNotBlank() } ?: ""
 
 android {
     namespace = "com.pocketcode.app"
@@ -34,8 +33,8 @@ android {
         applicationId = "com.pocketcode.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 30
-        versionName = "2.0.3"
+        versionCode = 31
+        versionName = "2.0.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -63,16 +62,14 @@ android {
         debug {
             buildConfigField("String", "STARTIO_APP_ID", "\"$startioDebugAppId\"")
             buildConfigField("Boolean", "STARTIO_TEST_ADS", "true")
-            buildConfigField("String", "UNITY_GAME_ID", "\"$unityDebugGameId\"")
-            buildConfigField("Boolean", "UNITY_TEST_MODE", "true")
+            buildConfigField("String", "LEVELPLAY_APP_KEY", "\"\"")
         }
         release {
             // Fall back to the debug key so CI releases stay installable without secrets.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             buildConfigField("String", "STARTIO_APP_ID", "\"$releaseStartioAppId\"")
             buildConfigField("Boolean", "STARTIO_TEST_ADS", "false")
-            buildConfigField("String", "UNITY_GAME_ID", "\"$releaseUnityGameId\"")
-            buildConfigField("Boolean", "UNITY_TEST_MODE", "false")
+            buildConfigField("String", "LEVELPLAY_APP_KEY", "\"$releaseLevelPlayAppKey\"")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -155,9 +152,12 @@ dependencies {
         exclude(group = "com.github.termux.termux-app", module = "terminal-emulator")
     }                                                     // Apache-2.0
 
-    // Ad waterfall: Start.io primary + Unity Ads fallback (both work without Play Store).
+    // Ad waterfall: Start.io primary + Unity LevelPlay (ironSource Ads) fallback.
     implementation("com.startapp:inapp-sdk:5.2.6")
-    implementation("com.unity3d.ads:unity-ads:4.16.0")
+    implementation("com.unity3d.ads-mediation:mediation-sdk:9.8.0")
+    implementation("com.google.android.gms:play-services-appset:16.0.0")
+    implementation("com.google.android.gms:play-services-ads-identifier:18.1.0")
+    implementation("com.google.android.gms:play-services-basement:18.1.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

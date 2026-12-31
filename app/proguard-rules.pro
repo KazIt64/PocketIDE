@@ -39,6 +39,8 @@
 -keep class com.startapp.** { *; }
 -dontwarn com.startapp.**
 
-# Unity Ads SDK
--keep class com.unity3d.** { *; }
--dontwarn com.unity3d.**
+# Unity LevelPlay (ironSource) Mediation SDK
+-keep class com.unity3d.mediation.** { *; }
+-keep class com.ironsource.** { *; }
+-dontwarn com.unity3d.mediation.**
+-dontwarn com.ironsource.**

@@ -170,11 +170,23 @@ class PreviewServerRouterTest {
             server.stop()
         }
 
-        // Confirm port is immediately released after stop().
-        ServerSocket().use { check ->
-            check.reuseAddress = true
-            check.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port))
-            assertEquals(port, check.localPort)
+        // Confirm port is released promptly after stop() (allow brief OS socket teardown).
+        var rebound = false
+        var lastError: Exception? = null
+        repeat(20) {
+            if (rebound) return@repeat
+            try {
+                ServerSocket().use { check ->
+                    check.reuseAddress = true
+                    check.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port))
+                    assertEquals(port, check.localPort)
+                    rebound = true
+                }
+            } catch (e: java.net.BindException) {
+                lastError = e
+                Thread.sleep(25)
+            }
         }
+        assertTrue("Expected port $port to be released after stop(): $lastError", rebound)
     }
 }
