@@ -95,6 +95,7 @@ class EditorController(val editor: SoraEditorView) {
         editor.setWordwrap(settings.wordWrap)
         editor.setLineNumberEnabled(settings.lineNumbers)
         editor.setTabWidth(settings.tabSize)
+        (editor.editorLanguage as? PocketLanguage)?.tabSize = settings.tabSize
         editor.setTextSize(settings.fontSize.toFloat())
         editor.useMediumLineNumbers(settings.largeText)
     }
@@ -123,7 +124,7 @@ class EditorController(val editor: SoraEditorView) {
         try {
             currentPath = request.path
             editor.setColorScheme(PocketColorScheme.create(request.palette))
-            editor.setEditorLanguage(PocketLanguage(request.highlightKind))
+            editor.setEditorLanguage(PocketLanguage(request.highlightKind, request.settings.tabSize))
             applySettings(request.settings)
             editor.setText(request.text)
             val lineCount = max(editor.text.lineCount, 1)
@@ -151,7 +152,7 @@ class EditorController(val editor: SoraEditorView) {
     /** Re-applies language/theme after settings changed without replacing text or undo history. */
     fun refreshPresentation(highlightKind: String, palette: PocketColorScheme.Palette, settings: AppSettings) {
         editor.setColorScheme(PocketColorScheme.create(palette))
-        editor.setEditorLanguage(PocketLanguage(highlightKind))
+        editor.setEditorLanguage(PocketLanguage(highlightKind, settings.tabSize))
         applySettings(settings)
     }
 

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.pocketcode.app.BuildConfig
 import com.startapp.sdk.adsbase.Ad
 import com.startapp.sdk.adsbase.StartAppAd
@@ -110,7 +111,7 @@ class AdManager(private val appContext: Context) {
 
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val initialized = AtomicBoolean(false)
+    private val initializing = AtomicBoolean(false)
     private val sdkReady = AtomicBoolean(false)
 
     @Volatile
@@ -118,10 +119,10 @@ class AdManager(private val appContext: Context) {
     @Volatile
     private var loadingInterstitial = false
 
-    @Volatile
     private var rewardedAd: StartAppAd? = null
-    @Volatile
-    private var loadingRewarded = false
+    private var rewardedAdIsVideo: Boolean = true
+    private var loadingRewarded: Boolean = false
+    private val rewardedWaiters = mutableListOf<(StartAppAd?, Boolean, String?) -> Unit>()
 
     private val _state = MutableStateFlow(buildInitialState())
     val state: StateFlow<AdUiState> = _state.asStateFlow()
@@ -149,18 +150,27 @@ class AdManager(private val appContext: Context) {
 
     /** Initializes Start.io SDK lazily without eagerly spinning up background ad WebViews while coding. */
     fun initialize() {
-        if (!initialized.compareAndSet(false, true)) {
+        if (sdkReady.get()) {
             refreshPassState()
             return
         }
         val appId = BuildConfig.STARTIO_APP_ID
         if (appId.isBlank()) return
-        mainHandler.post {
+        if (!initializing.compareAndSet(false, true)) return
+        val runInit = {
             runCatching {
                 StartAppSDK.initParams(appContext, appId).init()
                 StartAppSDK.setTestAdsEnabled(BuildConfig.STARTIO_TEST_ADS)
                 sdkReady.set(true)
+            }.onFailure { err ->
+                Log.w(TAG, "Start.io init failed", err)
+                initializing.set(false)
             }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runInit()
+        } else {
+            mainHandler.post { runInit() }
         }
     }
 
@@ -239,42 +249,90 @@ class AdManager(private val appContext: Context) {
         }
     }
 
-    fun preloadRewarded(onResult: ((StartAppAd?) -> Unit)? = null) {
-        if (!sdkReady.get()) {
-            onResult?.invoke(null)
-            return
+    fun preloadRewarded(
+        adContext: Context = appContext,
+        onResult: ((StartAppAd?, Boolean, String?) -> Unit)? = null,
+    ) {
+        val runOnMain = {
+            if (!sdkReady.get()) {
+                initialize()
+            }
+            if (!sdkReady.get()) {
+                onResult?.invoke(null, false, "Ads are not configured in this build.")
+            } else {
+                val existing = rewardedAd
+                if (existing != null) {
+                    onResult?.invoke(existing, rewardedAdIsVideo, null)
+                } else {
+                    if (onResult != null) {
+                        rewardedWaiters += onResult
+                        _state.update { it.copy(loadingAd = true) }
+                    }
+                    if (!loadingRewarded) {
+                        loadingRewarded = true
+                        loadRewardedInternal(adContext, StartAppAd.AdMode.REWARDED_VIDEO, allowFallback = true)
+                    }
+                }
+            }
         }
-        rewardedAd?.let { existing ->
-            onResult?.invoke(existing)
-            return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runOnMain()
+        } else {
+            mainHandler.post { runOnMain() }
         }
-        if (loadingRewarded && onResult == null) return
-        loadingRewarded = true
-        _state.update { it.copy(loadingAd = onResult != null) }
+    }
+
+    private fun loadRewardedInternal(
+        adContext: Context,
+        mode: StartAppAd.AdMode,
+        allowFallback: Boolean,
+    ) {
         runCatching {
-            val ad = StartAppAd(appContext)
+            val ad = StartAppAd(adContext)
             ad.loadAd(
-                StartAppAd.AdMode.REWARDED_VIDEO,
+                mode,
                 object : AdEventListener {
                     override fun onReceiveAd(received: Ad) {
-                        loadingRewarded = false
-                        rewardedAd = ad
-                        _state.update { it.copy(rewardedReady = true, loadingAd = false) }
-                        onResult?.invoke(ad)
+                        mainHandler.post {
+                            loadingRewarded = false
+                            rewardedAd = ad
+                            rewardedAdIsVideo = (mode == StartAppAd.AdMode.REWARDED_VIDEO)
+                            _state.update { it.copy(rewardedReady = true, loadingAd = false) }
+                            val waiters = rewardedWaiters.toList()
+                            rewardedWaiters.clear()
+                            waiters.forEach { it(ad, rewardedAdIsVideo, null) }
+                        }
                     }
 
                     override fun onFailedToReceiveAd(failed: Ad?) {
-                        loadingRewarded = false
-                        rewardedAd = null
-                        _state.update { it.copy(rewardedReady = false, loadingAd = false) }
-                        onResult?.invoke(null)
+                        val reason = failed?.errorMessage
+                        Log.w(TAG, "loadAd($mode) failed: $reason")
+                        mainHandler.post {
+                            if (allowFallback) {
+                                // Start.io rewarded video fill can be empty on some devices/regions;
+                                // fall back to a full-screen ad so users can still earn their reward.
+                                loadRewardedInternal(adContext, StartAppAd.AdMode.AUTOMATIC, allowFallback = false)
+                                return@post
+                            }
+                            loadingRewarded = false
+                            rewardedAd = null
+                            _state.update { it.copy(rewardedReady = false, loadingAd = false) }
+                            val waiters = rewardedWaiters.toList()
+                            rewardedWaiters.clear()
+                            waiters.forEach { it(null, false, reason) }
+                        }
                     }
                 },
             )
-        }.onFailure {
-            loadingRewarded = false
-            _state.update { it.copy(loadingAd = false) }
-            onResult?.invoke(null)
+        }.onFailure { err ->
+            Log.w(TAG, "loadAd($mode) threw", err)
+            mainHandler.post {
+                loadingRewarded = false
+                _state.update { it.copy(loadingAd = false) }
+                val waiters = rewardedWaiters.toList()
+                rewardedWaiters.clear()
+                waiters.forEach { it(null, false, err.message) }
+            }
         }
     }
 
@@ -367,35 +425,40 @@ class AdManager(private val appContext: Context) {
         onDismissedWithoutReward: () -> Unit,
         onUnavailable: (String) -> Unit,
     ) {
-        if (!sdkReady.get()) {
-            onUnavailable("No ad available right now (you may be offline).")
-            return
-        }
         if (activity == null || activity.isFinishing) {
             onUnavailable("No active window to show an ad right now.")
             return
         }
-        val cached = rewardedAd
-        if (cached != null) {
-            presentRewarded(cached, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
-            return
-        }
-        val settled = AtomicBoolean(false)
-        val timeout = Runnable {
-            if (settled.compareAndSet(false, true)) {
-                _state.update { it.copy(loadingAd = false) }
-                onUnavailable("No ad available right now (you may be offline).")
-            }
-        }
-        mainHandler.postDelayed(timeout, ON_DEMAND_TIMEOUT_MS)
         mainHandler.post {
-            preloadRewarded { loaded ->
+            if (!sdkReady.get()) {
+                initialize()
+            }
+            if (!sdkReady.get()) {
+                onUnavailable("Ads are unavailable in this build.")
+                return@post
+            }
+            val cached = rewardedAd
+            if (cached != null) {
+                presentRewarded(cached, rewardedAdIsVideo, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
+                return@post
+            }
+            val settled = AtomicBoolean(false)
+            val timeout = Runnable {
+                if (settled.compareAndSet(false, true)) {
+                    loadingRewarded = false
+                    rewardedWaiters.clear()
+                    _state.update { it.copy(loadingAd = false) }
+                    onUnavailable("Ad timed out while loading. Check your connection or Private DNS/ad blocker and try again.")
+                }
+            }
+            mainHandler.postDelayed(timeout, ON_DEMAND_TIMEOUT_MS)
+            preloadRewarded(adContext = activity) { loaded, isVideo, reason ->
                 mainHandler.removeCallbacks(timeout)
                 if (!settled.compareAndSet(false, true)) return@preloadRewarded
                 if (loaded != null && !activity.isFinishing) {
-                    presentRewarded(loaded, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
+                    presentRewarded(loaded, isVideo, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
                 } else {
-                    onUnavailable("No ad available right now (you may be offline).")
+                    onUnavailable(formatLoadError(reason))
                 }
             }
         }
@@ -403,6 +466,7 @@ class AdManager(private val appContext: Context) {
 
     private fun presentRewarded(
         ad: StartAppAd,
+        isRewardedVideo: Boolean,
         onReward: () -> Unit,
         onAfterEarned: () -> Unit,
         onDismissedWithoutReward: () -> Unit,
@@ -411,11 +475,14 @@ class AdManager(private val appContext: Context) {
         rewardedAd = null
         _state.update { it.copy(rewardedReady = false, loadingAd = false) }
         val earned = AtomicBoolean(false)
+        val displayed = AtomicBoolean(false)
         val finished = AtomicBoolean(false)
         mainHandler.post {
-            ad.setVideoListener {
-                if (earned.compareAndSet(false, true)) {
-                    onReward()
+            if (isRewardedVideo) {
+                ad.setVideoListener {
+                    if (earned.compareAndSet(false, true)) {
+                        onReward()
+                    }
                 }
             }
             val shown = runCatching {
@@ -424,13 +491,20 @@ class AdManager(private val appContext: Context) {
                         override fun adHidden(hidden: Ad) {
                             preloadRewarded()
                             if (!finished.compareAndSet(false, true)) return
+                            if (!isRewardedVideo && displayed.get() && earned.compareAndSet(false, true)) {
+                                onReward()
+                            }
                             if (earned.get()) onAfterEarned() else onDismissedWithoutReward()
                         }
 
-                        override fun adDisplayed(displayed: Ad) = Unit
+                        override fun adDisplayed(displayedAd: Ad) {
+                            displayed.set(true)
+                        }
+
                         override fun adClicked(clicked: Ad) = Unit
 
                         override fun adNotDisplayed(notDisplayed: Ad) {
+                            Log.w(TAG, "adNotDisplayed: ${notDisplayed.errorMessage}")
                             preloadRewarded()
                             if (!finished.compareAndSet(false, true)) return
                             onUnavailable("Couldn't show the ad right now.")
@@ -444,6 +518,20 @@ class AdManager(private val appContext: Context) {
                     onUnavailable("Couldn't show the ad right now.")
                 }
             }
+        }
+    }
+
+    private fun formatLoadError(reason: String?): String {
+        val clean = reason?.trim().orEmpty()
+        return when {
+            clean.contains("Empty Response", ignoreCase = true) ||
+                clean.contains("NO_FILL", ignoreCase = true) ||
+                clean.contains("No fill", ignoreCase = true) ->
+                "No ad available in your region right now. Try again in a moment."
+            clean.isNotEmpty() ->
+                "Couldn't load an ad ($clean). Check your connection or ad blocker."
+            else ->
+                "No ad available right now. Check your connection or Private DNS/ad blocker."
         }
     }
 
@@ -502,10 +590,11 @@ class AdManager(private val appContext: Context) {
     }
 
     companion object {
+        private const val TAG = "AdManager"
         private const val PREFS_NAME = "pocket_ads"
         private const val KEY_PASS_EXPIRES = "pass_expires_at"
         private const val KEY_CODE_COINS_TENTHS = "code_coins_tenths"
-        private const val ON_DEMAND_TIMEOUT_MS = 5_000L
+        private const val ON_DEMAND_TIMEOUT_MS = 15_000L
     }
 }
 

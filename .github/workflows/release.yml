@@ -174,36 +174,21 @@ jobs:
 
           ### What's New in v${VERSION}
 
-          #### Brand-New Studio Bento UI & Classic UI Toggle
-          - Redesigned **Studio Bento** Dark and Light themes with modular Welcome dashboard, floating pill tabs, recessed editor & output panels, warm amber Run button, and a segmented bottom dock
-          - Added a **Classic UI** toggle in **Settings → Appearance** to switch back to the classic IntelliJ / Darcula layout and palette anytime without restarting
+          #### Auto-Indent for All Supported Languages
+          - Added Enter-key auto-indentation across all supported languages: JavaScript/TypeScript/JSX/TSX, Python, Java, Kotlin, C/C++, C#, Rust, Go, PHP, CSS, JSON, Swing Form, HTML, XML, YAML, SQL, and Lua
+          - Added smart pair-splitting on Enter between \`{|}\`, \`[|]\`, \`(|)\`, and \`<tag>|</tag>\`, respecting your configured tab size
 
-          #### Custom Theme Studio
-          - Customize your own theme in **Settings → Customize theme colors…** with a live mini IDE preview, **8 one-tap presets** (*Dracula Violet*, *OLED Midnight*, *Tokyo Night*, and more), 6 color slots (*Accent*, *Run CTA*, *Frame*, *Cards*, *Editor*, *Syntax*), quick swatches, RGB sliders, hex codes, and live Sora editor sync
-
-          #### Live Web Preview & Java Swing Visual Designer
-          - Built-in local HTTP/WebSocket **Live Preview** server with live reload, device presets, console viewer, and opt-in Wi-Fi QR sharing
-          - Native **Java Swing Visual Designer** with drag-and-drop canvas, interactive preview, and two-way \`.form.json\` ↔ desktop \`.java\` conversion
-
-          #### Inline Terminal Input & Smoother Code Scrolling
-          - Type program input directly inline beside prompts inside the Output console across all interactive engines (Python, Java, JavaScript, Lua, and Alpine Linux)
-          - Fixed accidental **Project files** drawer opens while scrolling long code — opening by swipe now requires a deliberate left-edge horizontal swipe
-
-          #### Full 32-Bit & 64-Bit Support + Self-Healing Python Upgrade
-          - Added full 32-bit \`armeabi-v7a\` and \`x86\` support alongside 64-bit \`arm64-v8a\` and \`x86_64\` (including embedded **Python 3.11** and optional **Alpine Linux / proot** across all 4 ABIs)
-          - Automatic Chaquopy cache self-healing when upgrading from v1.8.x (Python 3.12 → 3.11)
-
-          #### CodeCoins & Start.io Support
-          - Every install starts with **10.0 CodeCoins** (\`-0.5\` to open a folder, \`-1.5\` to create a project from a template; watch 1 short Start.io Rewarded Ad anytime to earn \`+2.0\` CodeCoins)
-          - Switched from Google AdMob to **Start.io** (works cleanly on GitHub Releases without requiring Google Play Services)
+          #### Start.io Ad Reliability Fix
+          - Fixed *"No ad available right now"* errors on slower networks and low-fill devices by raising the ad load timeout (5s → 15s), coalescing in-flight preloads, and falling back to full-screen ads when rewarded video inventory is empty
+          - Added \`AD_ID\` manifest permission for Android 13+ ad fill and clearer error messages when a connection or ad blocker prevents loading
 
           ### Updating from older versions
 
-          - **Already on v1.8.1 or v1.8.2:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over your existing copy.
+          - **Already on v1.8.1, v1.8.2, or v2.0.0:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over your existing copy.
           - **On v1.7.0 or v1.8.0:** Those earlier builds used temporary CI keys, so uninstall the older copy once before installing \`pocket-code-${TAG}.apk\`. Project files stay safe in device storage.
 
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
-          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v1.8.2...${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v2.0.0...${TAG}
           EOF
           if [ "${SIGNING_ENABLED:-false}" != "true" ]; then
             printf '\n> **Signing note:** This build used the temporary debug signing fallback (certificate SHA-256 `%s`). Future updates signed with a different key will require a one-time manual reinstall.\n' "$SIGNING_SHA256" >> release-notes.md
