@@ -200,8 +200,6 @@ class AdManager(private val appContext: Context) {
     ) {
         @Volatile
         var cancelled: Boolean = false
-        var retryAttempt: Int = 0
-        var pendingRetry: Runnable? = null
         var attemptTimeout: Runnable? = null
     }
 
@@ -230,6 +228,7 @@ class AdManager(private val appContext: Context) {
 
     private var bgRetryAttempt: Int = 0
     private var bgRetryRunnable: Runnable? = null
+    private var lpInitTimeoutRunnable: Runnable? = null
     private var activeOnDemand: OnDemandRequest? = null
 
     private val _state = MutableStateFlow(buildInitialState())
@@ -308,6 +307,15 @@ class AdManager(private val appContext: Context) {
         if (!lpInitializing.compareAndSet(false, true)) return
         val runInit = {
             runCatching {
+                val initTimeout = Runnable {
+                    if (!lpReady.get() && lpInitializing.compareAndSet(true, false)) {
+                        Log.w(TAG, "LevelPlay init timed out after ${LP_INIT_TIMEOUT_MS}ms")
+                        flushLpInitWaiters(ready = false)
+                    }
+                }
+                lpInitTimeoutRunnable = initTimeout
+                mainHandler.postDelayed(initTimeout, LP_INIT_TIMEOUT_MS)
+
                 val request = LevelPlayInitRequest.Builder(appKey).build()
                 LevelPlay.init(
                     appContext,
@@ -315,12 +323,16 @@ class AdManager(private val appContext: Context) {
                     object : LevelPlayInitListener {
                         override fun onInitSuccess(configuration: LevelPlayConfiguration) {
                             Log.i(TAG, "LevelPlay initialized")
-                            mainHandler.post { onLevelPlayInitialized() }
+                            mainHandler.post {
+                                cancelLpInitTimeout()
+                                onLevelPlayInitialized()
+                            }
                         }
 
                         override fun onInitFailed(error: LevelPlayInitError) {
                             logAdFailure("levelplay", error.errorCode, error.errorMessage)
                             mainHandler.post {
+                                cancelLpInitTimeout()
                                 lpInitializing.set(false)
                                 flushLpInitWaiters(ready = false)
                             }
@@ -329,6 +341,7 @@ class AdManager(private val appContext: Context) {
                 )
             }.onFailure { err ->
                 Log.w(TAG, "LevelPlay init threw", err)
+                cancelLpInitTimeout()
                 lpInitializing.set(false)
                 flushLpInitWaiters(ready = false)
             }
@@ -338,6 +351,11 @@ class AdManager(private val appContext: Context) {
         } else {
             mainHandler.post { runInit() }
         }
+    }
+
+    private fun cancelLpInitTimeout() {
+        lpInitTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        lpInitTimeoutRunnable = null
     }
 
     private fun onSdkInitialized() {
@@ -565,9 +583,6 @@ class AdManager(private val appContext: Context) {
                     preloadLevelPlay()
                 }
             } else if (!sdkReady.get()) {
-                if (onResult != null) {
-                    _state.update { it.copy(loadingAd = true) }
-                }
                 initWaiters += { ready ->
                     if (ready) {
                         preloadRewarded(adContext, onResult)
@@ -585,7 +600,6 @@ class AdManager(private val appContext: Context) {
                 } else {
                     if (onResult != null) {
                         rewardedWaiters += onResult
-                        _state.update { it.copy(loadingAd = true) }
                     }
                     if (!loadingRewarded) {
                         loadingRewarded = true
@@ -670,14 +684,10 @@ class AdManager(private val appContext: Context) {
             if (BuildConfig.LEVELPLAY_APP_KEY.isBlank()) {
                 onResult?.invoke(false, null)
             } else if (!lpReady.get()) {
-                if (onResult != null) {
-                    _state.update { it.copy(loadingAd = true) }
-                }
                 lpInitWaiters += { ready ->
                     if (ready) {
                         preloadLevelPlay(onResult)
                     } else if (onResult != null) {
-                        _state.update { it.copy(loadingAd = activeOnDemand != null) }
                         onResult(false, null)
                     }
                 }
@@ -687,7 +697,6 @@ class AdManager(private val appContext: Context) {
             } else {
                 if (onResult != null) {
                     lpWaiters += onResult
-                    _state.update { it.copy(loadingAd = true) }
                 }
                 if (!loadingLevelPlay) {
                     loadingLevelPlay = true
@@ -796,8 +805,6 @@ class AdManager(private val appContext: Context) {
     private fun cancelActiveOnDemand() {
         val req = activeOnDemand ?: return
         req.cancelled = true
-        req.pendingRetry?.let { mainHandler.removeCallbacks(it) }
-        req.pendingRetry = null
         req.attemptTimeout?.let { mainHandler.removeCallbacks(it) }
         req.attemptTimeout = null
         activeOnDemand = null
@@ -925,25 +932,17 @@ class AdManager(private val appContext: Context) {
     ) {
         if (req.cancelled || activeOnDemand !== req) return
         val noFill = forceNoFill || isNoFillError(reason)
-        if (noFill && req.retryAttempt < NO_FILL_BACKOFF_MS.size) {
-            val delayMs = NO_FILL_BACKOFF_MS[req.retryAttempt++]
-            val retryTask = Runnable {
-                req.pendingRetry = null
-                runOnDemandAttempt(req)
-            }
-            req.pendingRetry = retryTask
-            mainHandler.postDelayed(retryTask, delayMs)
-            return
-        }
         val msg = if (noFill) NO_ADS_RETRY_EXHAUSTED_MSG else formatLoadError(reason)
         finishOnDemandFailure(req, msg)
+        // Run 15s -> 30s -> 60s no-fill backoff in the background so the dialog spinner never stalls.
+        if (noFill) {
+            scheduleBgNoFillRetry()
+        }
     }
 
     private fun clearOnDemandAttempt(req: OnDemandRequest) {
         req.attemptTimeout?.let { mainHandler.removeCallbacks(it) }
         req.attemptTimeout = null
-        req.pendingRetry?.let { mainHandler.removeCallbacks(it) }
-        req.pendingRetry = null
         if (activeOnDemand === req) activeOnDemand = null
     }
 
@@ -1110,7 +1109,8 @@ class AdManager(private val appContext: Context) {
         private const val KEY_PASS_EXPIRES = "pass_expires_at"
         private const val KEY_CODE_COINS_TENTHS = "code_coins_tenths"
         private const val INIT_CALLBACK_FALLBACK_MS = 1_500L
-        private const val ON_DEMAND_TIMEOUT_MS = 20_000L
+        private const val LP_INIT_TIMEOUT_MS = 6_000L
+        private const val ON_DEMAND_TIMEOUT_MS = 12_000L
         private const val LEVELPLAY_REWARDED_AD_UNIT = "jw1lk68gw93qtmmj"
         private val NO_FILL_BACKOFF_MS = longArrayOf(15_000L, 30_000L, 60_000L)
         const val NO_ADS_RETRY_EXHAUSTED_MSG = "No ads available, try again in a few minutes"

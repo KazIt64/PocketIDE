@@ -176,18 +176,17 @@ jobs:
 
           ### What's New in v${VERSION}
 
-          #### Rewarded Ad Reliability & Google AdMob Mediation
-          - Added **Google AdMob** (\`admob-adapter\` 5.21.0) and **Moloco** (\`moloco-adapter\` 5.23.0) adapters to the **Unity LevelPlay** fallback waterfall alongside Start.io
-          - Added \`RewardedGate\` rate limiting (60s cooldown, 10 rewarded ads per rolling 24 hours), \`15s → 30s → 60s\` no-fill backoff, and automatic next-ad preloading after each rewarded ad finishes
-          - Hardened rewarded payouts so CodeCoins and the 24-hour Pass are granted strictly inside SDK reward callbacks (never on dismiss), and disabled the Watch Ad button while an ad is loading or showing
+          #### Rewarded Ad Loading Fix
+          - Fixed a bug where tapping **Watch ad** could stay stuck on "Loading short ad…" indefinitely if LevelPlay initialization timed out or fired late
+          - Moved the \`15s → 30s → 60s\` no-fill backoff to run silently in the background so a live tap resolves within 12 seconds max instead of blocking the spinner
 
           ### Updating from older versions
 
-          - **Already on v1.8.1–v2.0.4:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over your existing copy.
+          - **Already on v1.8.1–v2.0.5:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over your existing copy.
           - **On v1.7.0 or v1.8.0:** Those earlier builds used temporary CI keys, so uninstall the older copy once before installing \`pocket-code-${TAG}.apk\`. Project files stay safe in device storage.
 
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
-          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v2.0.4...${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v2.0.5...${TAG}
           EOF
           if [ "${SIGNING_ENABLED:-false}" != "true" ]; then
             printf '\n> **Signing note:** This build used the temporary debug signing fallback (certificate SHA-256 `%s`). Future updates signed with a different key will require a one-time manual reinstall.\n' "$SIGNING_SHA256" >> release-notes.md
