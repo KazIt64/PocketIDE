@@ -80,9 +80,6 @@ jobs:
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          STARTIO_APP_ID: ${{ secrets.STARTIO_APP_ID }}
-          LEVELPLAY_APP_KEY: ${{ secrets.LEVELPLAY_APP_KEY }}
-          ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
         run: ./gradlew assembleRelease --console=plain
 
       - name: Verify native library page alignment
@@ -176,17 +173,18 @@ jobs:
 
           ### What's New in v${VERSION}
 
-          #### Rewarded Ad Loading Fix
-          - Fixed a bug where tapping **Watch ad** could stay stuck on "Loading short ad…" indefinitely if LevelPlay initialization timed out or fired late
-          - Moved the \`15s → 30s → 60s\` no-fill backoff to run silently in the background so a live tap resolves within 12 seconds max instead of blocking the spinner
+          #### 100% Ad-Free & Unrestricted (For Now)
+          - Temporarily removed all ad SDKs, rewarded ad gates, update interstitials, and **CodeCoins** so every feature works seamlessly with zero interruptions
+          - Opening folders, creating projects from templates, Swing \`.java\` export, Wi-Fi QR Live Preview sharing, and in-app updates are completely unlocked and ad-free
+          - Smaller, cleaner APK with no ad network permissions or SDK overhead
 
           ### Updating from older versions
 
-          - **Already on v1.8.1–v2.0.5:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over your existing copy.
+          - **Already on v1.8.1–v2.0.6:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over your existing copy.
           - **On v1.7.0 or v1.8.0:** Those earlier builds used temporary CI keys, so uninstall the older copy once before installing \`pocket-code-${TAG}.apk\`. Project files stay safe in device storage.
 
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
-          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v2.0.5...${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v2.0.6...${TAG}
           EOF
           if [ "${SIGNING_ENABLED:-false}" != "true" ]; then
             printf '\n> **Signing note:** This build used the temporary debug signing fallback (certificate SHA-256 `%s`). Future updates signed with a different key will require a one-time manual reinstall.\n' "$SIGNING_SHA256" >> release-notes.md

@@ -18,14 +18,7 @@ val releaseStoreFile = (keystoreProperties.getProperty("storeFile")
     ?.let { rootProject.file(it) }
     ?.takeIf { it.exists() }
 
-// Start.io (StartApp) & Unity LevelPlay keys. Debug builds use Start.io test ads only
-// so local testing never generates live ad traffic. Release builds read secrets from
-// GitHub Actions; if unset, that network stays cleanly disabled.
-val startioDebugAppId = "205489527"
-val releaseStartioAppId = System.getenv("STARTIO_APP_ID")?.takeIf { it.isNotBlank() } ?: ""
-val releaseLevelPlayAppKey = System.getenv("LEVELPLAY_APP_KEY")?.takeIf { it.isNotBlank() } ?: ""
-val admobSampleAppId = "ca-app-pub-3940256099942544~3347511713"
-val admobAppId = System.getenv("ADMOB_APP_ID")?.takeIf { it.isNotBlank() } ?: admobSampleAppId
+// Release signing is optional; CI reads keystore secrets from environment variables.
 
 android {
     namespace = "com.pocketcode.app"
@@ -35,11 +28,10 @@ android {
         applicationId = "com.pocketcode.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 33
-        versionName = "2.0.6"
+        versionCode = 34
+        versionName = "2.0.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        manifestPlaceholders["admobAppId"] = admobAppId
 
         ndk {
             // Support all active Android ABIs (64-bit + 32-bit). Chaquopy 17 requires Python 3.11 for 32-bit ABIs.
@@ -63,16 +55,10 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField("String", "STARTIO_APP_ID", "\"$startioDebugAppId\"")
-            buildConfigField("Boolean", "STARTIO_TEST_ADS", "true")
-            buildConfigField("String", "LEVELPLAY_APP_KEY", "\"\"")
         }
         release {
             // Fall back to the debug key so CI releases stay installable without secrets.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
-            buildConfigField("String", "STARTIO_APP_ID", "\"$releaseStartioAppId\"")
-            buildConfigField("Boolean", "STARTIO_TEST_ADS", "false")
-            buildConfigField("String", "LEVELPLAY_APP_KEY", "\"$releaseLevelPlayAppKey\"")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -154,15 +140,6 @@ dependencies {
     implementation("com.github.termux.termux-app:terminal-view:v0.118.1") {
         exclude(group = "com.github.termux.termux-app", module = "terminal-emulator")
     }                                                     // Apache-2.0
-
-    // Ad waterfall: Start.io primary + Unity LevelPlay (ironSource Ads) fallback with AdMob & Moloco adapters.
-    implementation("com.startapp:inapp-sdk:5.2.6")
-    implementation("com.unity3d.ads-mediation:mediation-sdk:9.8.0")
-    implementation("com.unity3d.ads-mediation:admob-adapter:5.21.0")
-    implementation("com.unity3d.ads-mediation:moloco-adapter:5.23.0")
-    implementation("com.google.android.gms:play-services-appset:16.0.0")
-    implementation("com.google.android.gms:play-services-ads-identifier:18.1.0")
-    implementation("com.google.android.gms:play-services-basement:18.1.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

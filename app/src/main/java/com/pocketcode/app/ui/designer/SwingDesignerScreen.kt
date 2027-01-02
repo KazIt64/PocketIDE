@@ -205,7 +205,8 @@ fun SwingDesignerScreen(
             PocketButton(
                 text = "Save",
                 onClick = {
-                    vm.requestSwingSaveWithAd(formPath, form) { dirty = false }
+                    vm.saveSwingForm(formPath, form)
+                    dirty = false
                 },
                 primary = !previewMode && dirty,
                 height = 34.dp,

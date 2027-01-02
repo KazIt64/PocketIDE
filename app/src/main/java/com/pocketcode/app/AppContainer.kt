@@ -1,7 +1,6 @@
 package com.pocketcode.app
 
 import android.content.Context
-import com.pocketcode.app.ads.AdManager
 import com.pocketcode.app.data.projects.ProjectRepository
 import com.pocketcode.app.data.runtimes.LinuxEnvManager
 import com.pocketcode.app.data.settings.SettingsRepository
@@ -21,5 +20,4 @@ class AppContainer(val appContext: Context) {
     val linuxEnvManager: LinuxEnvManager by lazy { LinuxEnvManager(appContext) }
     val appUpdater: AppUpdater by lazy { AppUpdater(appContext) }
     val previewController: PreviewController by lazy { PreviewController(appContext) }
-    val adManager: AdManager by lazy { AdManager(appContext) }
 }

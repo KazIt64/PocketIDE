@@ -21,4 +21,4 @@ PocketIDE turns your Android phone, tablet, or foldable into a fast, native Kotl
 **Complete IDE Toolkit**
 - Sora Editor with 18+ languages, live lint, Problems & Structure panels, native formatter, project-wide Search & Replace, 19 starter templates, multi-tab terminal, Darcula & IntelliJ Light themes, and hardware keyboard shortcuts.
 - Android 7.0+ (64-bit `arm64-v8a` / `x86_64`), 16 KB page-size ready for Android 15+.
-- Your code stays on your device. No accounts and no ads while coding (optional Google AdMob 24-hour pass for Swing export & Wi-Fi sharing, plus update interstitial).
+- Your code stays on your device. 100% ad-free with no accounts and no telemetry.

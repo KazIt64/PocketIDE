@@ -1,6 +1,5 @@
 package com.pocketcode.app.ui
 
-import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -16,8 +15,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.pocketcode.app.AppContainer
-import com.pocketcode.app.ads.AdManager
-import com.pocketcode.app.ads.AdPassFeature
 import com.pocketcode.app.data.projects.CursorPos
 import com.pocketcode.app.data.projects.OpenedProject
 import com.pocketcode.app.data.projects.PinnedItem
@@ -122,7 +119,6 @@ class MainViewModel(
     private val linuxEnvManager: LinuxEnvManager,
     private val updater: AppUpdater,
     private val previewController: PreviewController,
-    private val adManager: AdManager,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(MainUiState())
@@ -150,8 +146,6 @@ class MainViewModel(
 
     private var pendingNewProjectName: String? = null
     private var pendingNewProjectTemplateId: String = "html"
-    private var pendingPassAction: (() -> Unit)? = null
-    private var pendingCoinAction: (() -> Unit)? = null
 
     private val completionManager = CompletionManager()
 
@@ -207,9 +201,6 @@ class MainViewModel(
         viewModelScope.launch {
             updater.state.collect { update ->
                 _state.update { it.copy(update = update) }
-                if (update.phase == com.pocketcode.app.data.update.UpdatePhase.AVAILABLE) {
-                    adManager.preloadInterstitial()
-                }
             }
         }
         viewModelScope.launch {
@@ -220,11 +211,6 @@ class MainViewModel(
         viewModelScope.launch {
             previewController.state.collect { preview ->
                 _state.update { it.copy(preview = preview) }
-            }
-        }
-        viewModelScope.launch {
-            adManager.state.collect { ads ->
-                _state.update { it.copy(ads = ads) }
             }
         }
         viewModelScope.launch {
@@ -342,7 +328,6 @@ class MainViewModel(
         appForeground = true
         startPolling()
         updater.onAppForeground()
-        adManager.initialize()
         maybeAutoCheckForUpdates()
     }
 
@@ -388,14 +373,6 @@ class MainViewModel(
         }
     }
 
-    fun downloadUpdateWithAd(activity: Activity?) {
-        if (updateDownloadJob?.isActive == true) return
-        val update = updater.state.value
-        if (update.release == null) return
-        if (update.phase != UpdatePhase.AVAILABLE && update.phase != UpdatePhase.FAILED) return
-        adManager.showUpdateInterstitial(activity) { downloadUpdate() }
-    }
-
     fun downloadUpdate() {
         if (updateDownloadJob?.isActive == true) return
         val update = updater.state.value
@@ -439,14 +416,6 @@ class MainViewModel(
 
     fun handleEscape(): Boolean {
         val s = _state.value
-        if (s.ads.coinPromptOpen) {
-            dismissCodeCoinsPrompt()
-            return true
-        }
-        if (s.ads.promptFeature != null) {
-            dismissAdPassPrompt()
-            return true
-        }
         if (s.importConflict != null) {
             cancelImport()
             return true
@@ -877,11 +846,6 @@ class MainViewModel(
     // --- Project / Folder Picker ---
 
     fun requestOpenFolderPicker() {
-        if (!adManager.canAffordFolderOpen()) {
-            pendingCoinAction = { folderPickerRequests.tryEmit(Unit) }
-            adManager.openCoinPrompt(com.pocketcode.app.ads.CodeCoinPolicy.OPEN_FOLDER_COST_TENTHS)
-            return
-        }
         folderPickerRequests.tryEmit(Unit)
     }
 
@@ -898,11 +862,6 @@ class MainViewModel(
     }
 
     fun openProject(uri: Uri) {
-        if (!adManager.canAffordFolderOpen()) {
-            pendingCoinAction = { openProject(uri) }
-            adManager.openCoinPrompt(com.pocketcode.app.ads.CodeCoinPolicy.OPEN_FOLDER_COST_TENTHS)
-            return
-        }
         pendingNewProjectName = null
         viewModelScope.launch {
             _state.update { it.copy(loadingProject = true, message = null) }
@@ -916,7 +875,6 @@ class MainViewModel(
             syncer.detach()
             val result = repo.openProject(uri)
             if (result.isSuccess) {
-                adManager.spendFolderOpen()
                 val opened = result.getOrThrow()
                 syncer.attach(WorkspaceSyncer.ProjectRef(opened.projectId, opened.uri, opened.name))
                 conflictFingerprint = null
@@ -1064,11 +1022,6 @@ class MainViewModel(
     }
 
     fun openNewProjectDialog() {
-        if (!adManager.canAffordCreateTemplate()) {
-            pendingCoinAction = { openNewProjectDialog() }
-            adManager.openCoinPrompt(com.pocketcode.app.ads.CodeCoinPolicy.CREATE_TEMPLATE_COST_TENTHS)
-            return
-        }
         _state.update { it.copy(overlay = Overlay.Input(action = InputAction.NewProject, title = "New project from template", initial = "", hint = "Project name, e.g. my-website")) }
     }
 
@@ -1114,11 +1067,6 @@ class MainViewModel(
             openProject(uri)
             return
         }
-        if (!adManager.canAffordCreateTemplate()) {
-            pendingCoinAction = { createProjectFromTemplate(uri) }
-            adManager.openCoinPrompt(com.pocketcode.app.ads.CodeCoinPolicy.CREATE_TEMPLATE_COST_TENTHS)
-            return
-        }
         pendingNewProjectName = null
         val templateId = pendingNewProjectTemplateId
         viewModelScope.launch {
@@ -1152,7 +1100,6 @@ class MainViewModel(
                 showMessage(error)
                 return@launch
             }
-            adManager.spendCreateTemplate()
             syncer.attach(WorkspaceSyncer.ProjectRef(base.projectId, base.uri, base.name))
             conflictFingerprint = null
             dismissedRemote.clear()
@@ -4405,7 +4352,6 @@ class MainViewModel(
                     container.linuxEnvManager,
                     container.appUpdater,
                     container.previewController,
-                    container.adManager,
                 )
             }
         }
@@ -4618,94 +4564,5 @@ class MainViewModel(
         val r = result.report
         val skipped = if (r.actionsSkipped > 0) " (${r.actionsSkipped} actions skipped)" else ""
         showMessage("Imported ${r.componentsImported} components, ${r.actionsImported} actions$skipped")
-    }
-
-    // --- Start.io 24h Rewarded Pass ---
-
-    fun requestWifiShareWithAd(enabled: Boolean) {
-        if (!enabled || adManager.isPassActive()) {
-            setPreviewWifiShare(enabled)
-            return
-        }
-        pendingPassAction = { setPreviewWifiShare(true) }
-        adManager.openPassPrompt(AdPassFeature.WIFI_SHARE)
-    }
-
-    fun requestSwingSaveWithAd(formPath: String, form: SwingForm, onSaved: () -> Unit) {
-        if (adManager.isPassActive()) {
-            saveSwingForm(formPath, form)
-            onSaved()
-            return
-        }
-        pendingPassAction = {
-            saveSwingForm(formPath, form)
-            onSaved()
-        }
-        adManager.openPassPrompt(AdPassFeature.SWING_EXPORT)
-    }
-
-    fun openSupportPassPrompt() {
-        pendingPassAction = null
-        adManager.openPassPrompt(AdPassFeature.SWING_EXPORT)
-    }
-
-    fun watchAdForPass(activity: Activity?) {
-        adManager.showRewardedPass(
-            activity = activity,
-            onUnlocked = {
-                val action = pendingPassAction
-                pendingPassAction = null
-                showMessage("24-hour pass unlocked — thank you!")
-                action?.invoke()
-            },
-            onDismissedWithoutReward = {
-                adManager.setPromptError("Watch the full short ad to unlock the 24-hour pass.")
-            },
-            onUnavailable = { msg ->
-                adManager.setPromptError(msg)
-            },
-        )
-    }
-
-    fun continueWithoutAdOffline() {
-        val action = pendingPassAction
-        pendingPassAction = null
-        adManager.dismissPassPrompt()
-        action?.invoke()
-    }
-
-    fun dismissAdPassPrompt() {
-        pendingPassAction = null
-        adManager.dismissPassPrompt()
-    }
-
-    // --- CodeCoins ---
-
-    fun openCodeCoinsPrompt() {
-        pendingCoinAction = null
-        adManager.openCoinPrompt(requiredTenths = 0)
-    }
-
-    fun watchAdForCodeCoins(activity: Activity?) {
-        adManager.showRewardedCoins(
-            activity = activity,
-            onEarned = { newBalance ->
-                val action = pendingCoinAction
-                pendingCoinAction = null
-                showMessage("+2.0 CodeCoins earned! Balance: $newBalance")
-                action?.invoke()
-            },
-            onDismissedWithoutReward = {
-                adManager.setCoinPromptError("Watch the full short ad to earn +2.0 CodeCoins.")
-            },
-            onUnavailable = { msg ->
-                adManager.setCoinPromptError(msg)
-            },
-        )
-    }
-
-    fun dismissCodeCoinsPrompt() {
-        pendingCoinAction = null
-        adManager.dismissCoinPrompt()
     }
 }

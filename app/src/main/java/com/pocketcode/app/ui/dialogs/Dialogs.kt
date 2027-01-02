@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.pocketcode.app.ads.findActivity
 import com.pocketcode.app.data.projects.ProjectFile
 import com.pocketcode.app.data.projects.Templates
 import com.pocketcode.app.data.update.UpdatePhase
@@ -460,7 +459,6 @@ fun PocketBanners(vm: MainViewModel, state: MainUiState) {
 @Composable
 private fun UpdateBanner(vm: MainViewModel, state: MainUiState) {
     val colors = LocalPocketColors.current
-    val context = LocalContext.current
     val update = state.update
     val release = update.release ?: return
     if (update.bannerDismissed) return
@@ -470,7 +468,7 @@ private fun UpdateBanner(vm: MainViewModel, state: MainUiState) {
             background = colors.ac.copy(alpha = 0.16f),
             actionLabel = "Update",
             actionSecondary = "Later",
-            onAction = { vm.downloadUpdateWithAd(context.findActivity()) },
+            onAction = { vm.downloadUpdate() },
             onSecondary = { vm.dismissUpdateBanner() },
         )
         UpdatePhase.DOWNLOADING -> Banner(
@@ -677,215 +675,6 @@ fun TemplateCards(
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-/** Optional 24-hour Rewarded Ad pass prompt for Swing Java export and Wi-Fi QR sharing. */
-@Composable
-fun AdPassDialog(vm: MainViewModel, state: MainUiState) {
-    val feature = state.ads.promptFeature ?: return
-    val colors = LocalPocketColors.current
-    val context = LocalContext.current
-    val loading = state.ads.loadingAd
-    val showing = state.ads.showingAd
-    val busy = state.ads.adBusy
-    val error = state.ads.promptError
-    OverlayFrame(
-        title = feature.title,
-        onClose = { vm.dismissAdPassPrompt() },
-        maxWidth = 460.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = feature.description,
-                color = colors.fg,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = "Writing and running code stays 100% ad-free. One short video unlocks both features for 24 hours.",
-                color = colors.dm,
-                style = MaterialTheme.typography.bodySmall,
-            )
-            if (loading) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        color = colors.ac,
-                        strokeWidth = 2.dp,
-                    )
-                    Text(
-                        text = "Loading short ad…",
-                        color = colors.dm,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-            if (!error.isNullOrBlank()) {
-                Text(
-                    text = error,
-                    color = colors.danger,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PocketButton(
-                    text = "Cancel",
-                    onClick = { vm.dismissAdPassPrompt() },
-                    height = 42.dp,
-                )
-                Spacer(Modifier.weight(1f))
-                if (!error.isNullOrBlank() && !error.startsWith("Watch the full")) {
-                    PocketButton(
-                        text = "Continue without ad",
-                        onClick = { vm.continueWithoutAdOffline() },
-                        height = 42.dp,
-                    )
-                }
-                PocketButton(
-                    text = when {
-                        showing -> "Showing…"
-                        loading -> "Loading…"
-                        else -> "Watch ad (24h)"
-                    },
-                    onClick = { vm.watchAdForPass(context.findActivity()) },
-                    enabled = !busy,
-                    primary = true,
-                    height = 42.dp,
-                    leadingIcon = PocketIcons.Play,
-                )
-            }
-        }
-    }
-}
-
-/** CodeCoins wallet & earn prompt: 10.0 starter, -0.5 open folder, -1.5 create template, +2.0 per Rewarded Ad. */
-@Composable
-fun CodeCoinsDialog(vm: MainViewModel, state: MainUiState) {
-    if (!state.ads.coinPromptOpen) return
-    val colors = LocalPocketColors.current
-    val context = LocalContext.current
-    val ads = state.ads
-    val loading = ads.loadingAd
-    val showing = ads.showingAd
-    val busy = ads.adBusy
-    val error = ads.coinPromptError
-    val requiredTenths = ads.coinPromptRequiredTenths
-    val needsCoins = requiredTenths > 0
-    OverlayFrame(
-        title = if (needsCoins) "Not enough CodeCoins" else "CodeCoins",
-        onClose = { vm.dismissCodeCoinsPrompt() },
-        maxWidth = 460.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val cardShape = RoundedCornerShape(12.dp)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(cardShape)
-                    .background(colors.bg)
-                    .border(1.dp, colors.ln, cardShape)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = PocketIcons.Star,
-                    contentDescription = null,
-                    tint = colors.run,
-                    modifier = Modifier.size(22.dp),
-                )
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "${ads.codeCoinsLabel} CodeCoins",
-                        color = colors.fg,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "Open folder: 0.5 · Create template: 1.5",
-                        color = colors.dm,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-            Text(
-                text = when {
-                    requiredTenths >= com.pocketcode.app.ads.CodeCoinPolicy.CREATE_TEMPLATE_COST_TENTHS ->
-                        "You need at least 1.5 CodeCoins to create a project from a template. Watch 1 short ad to earn +2.0 CodeCoins and continue."
-                    needsCoins ->
-                        "You need at least 0.5 CodeCoins to open a folder. Watch 1 short ad to earn +2.0 CodeCoins and continue."
-                    else ->
-                        "Every install starts with 10.0 CodeCoins. Watch 1 short ad anytime to add +2.0 CodeCoins to your balance."
-                },
-                color = colors.fg,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            if (loading) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        color = colors.ac,
-                        strokeWidth = 2.dp,
-                    )
-                    Text(
-                        text = "Loading short ad…",
-                        color = colors.dm,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-            if (!error.isNullOrBlank()) {
-                Text(
-                    text = error,
-                    color = colors.danger,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PocketButton(
-                    text = "Close",
-                    onClick = { vm.dismissCodeCoinsPrompt() },
-                    height = 42.dp,
-                )
-                Spacer(Modifier.weight(1f))
-                PocketButton(
-                    text = when {
-                        showing -> "Showing…"
-                        loading -> "Loading…"
-                        else -> "Watch ad (+2.0)"
-                    },
-                    onClick = { vm.watchAdForCodeCoins(context.findActivity()) },
-                    enabled = !busy,
-                    primary = true,
-                    height = 42.dp,
-                    leadingIcon = PocketIcons.Play,
-                )
             }
         }
     }

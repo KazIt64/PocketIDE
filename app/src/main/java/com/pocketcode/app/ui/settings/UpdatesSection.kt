@@ -25,11 +25,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pocketcode.app.BuildConfig
-import com.pocketcode.app.ads.findActivity
 import com.pocketcode.app.data.update.UpdatePhase
 import com.pocketcode.app.data.update.UpdateRelease
 import com.pocketcode.app.data.update.UpdateText
@@ -167,98 +165,6 @@ fun UpdatesSection(vm: MainViewModel, state: MainUiState) {
                 }
             }
         }
-
-        // CodeCoins wallet card
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.bg)
-                .border(1.dp, colors.ln, RoundedCornerShape(10.dp))
-                .padding(12.dp),
-        ) {
-            val ads = state.ads
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "CodeCoins",
-                        color = colors.fg,
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Text(
-                        text = "${ads.codeCoinsLabel} CC",
-                        color = colors.run,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Text(
-                    text = "Every install starts with 10.0 CodeCoins. Open folder: 0.5 · Create template: 1.5. Watch 1 short ad to earn +2.0 CodeCoins.",
-                    color = colors.dm,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                PocketButton(
-                    text = "Earn +2.0 CodeCoins (Watch ad)",
-                    onClick = { vm.openCodeCoinsPrompt() },
-                    leadingIcon = PocketIcons.Play,
-                    height = 40.dp,
-                )
-            }
-        }
-
-        // 24-hour Rewarded Pass status card
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.bg)
-                .border(1.dp, colors.ln, RoundedCornerShape(10.dp))
-                .padding(12.dp),
-        ) {
-            val ads = state.ads
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "24-hour Feature Pass",
-                        color = colors.fg,
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    if (ads.passActive) {
-                        Text(
-                            text = ads.passRemainingLabel.ifEmpty { "Active" },
-                            color = colors.ok,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-                Text(
-                    text = if (ads.passActive) {
-                        "Swing .java export and Wi-Fi QR Live Preview sharing are unlocked."
-                    } else {
-                        "Watch 1 short ad to unlock Swing .java export and Wi-Fi QR sharing for 24 hours. Core coding is always ad-free."
-                    },
-                    color = colors.dm,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (!ads.passActive) {
-                    PocketButton(
-                        text = "Unlock 24h Pass (Watch ad)",
-                        onClick = { vm.openSupportPassPrompt() },
-                        leadingIcon = PocketIcons.Play,
-                        height = 40.dp,
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -266,7 +172,6 @@ fun UpdatesSection(vm: MainViewModel, state: MainUiState) {
 @Composable
 private fun UpdateReleaseContent(vm: MainViewModel, u: UpdateUiState, release: UpdateRelease) {
     val colors = LocalPocketColors.current
-    val context = LocalContext.current
     val title = when (u.phase) {
         UpdatePhase.AVAILABLE -> "PocketIDE ${release.displayVersion} is available"
         UpdatePhase.DOWNLOADING -> "Downloading PocketIDE ${release.displayVersion}…"
@@ -294,7 +199,7 @@ private fun UpdateReleaseContent(vm: MainViewModel, u: UpdateUiState, release: U
             UpdateActionRow {
                 PocketButton(
                     text = "Download update",
-                    onClick = { vm.downloadUpdateWithAd(context.findActivity()) },
+                    onClick = { vm.downloadUpdate() },
                     leadingIcon = PocketIcons.Download,
                     primary = true,
                     height = 44.dp,
@@ -428,7 +333,7 @@ private fun UpdateReleaseContent(vm: MainViewModel, u: UpdateUiState, release: U
             UpdateActionRow {
                 PocketButton(
                     text = "Try again",
-                    onClick = { vm.downloadUpdateWithAd(context.findActivity()) },
+                    onClick = { vm.downloadUpdate() },
                     leadingIcon = PocketIcons.Refresh,
                     primary = true,
                     height = 44.dp,
