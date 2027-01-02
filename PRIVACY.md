@@ -2,7 +2,8 @@
 
 PocketIDE is designed to keep your code private and on your device.
 
-- **No accounts, no ads, and no telemetry.** PocketIDE contains no ad SDKs, no trackers, and no analytics; your source files, projects, and terminal sessions stay strictly on your device.
+- **No accounts and no source-code telemetry:** Your source files, projects, and terminal sessions stay strictly on your device.
+- **Optional rewarded ads (Unity Ads):** PocketIDE uses **Unity Ads** solely for opt-in rewarded video ads when you choose to watch an ad to earn **CodeCoins** (used only for opening folders and creating projects from templates). Writing code, running all built-in runtimes, using the terminal, Swing export, and Wi-Fi preview stay 100% ad-free. Unity Ads may collect standard advertising identifiers and device/network diagnostics per [Unity's Privacy Policy](https://unity.com/legal/privacy-policy).
 - **Local workspace mirror:** When you open a project folder via Android's folder picker (SAF), PocketIDE keeps a private copy inside app storage (`noBackupFilesDir`, excluded from Android Auto Backup) so offline compilers, runtimes, and Live Preview can access standard file paths, and syncs edits back to your chosen folder.
 - **Built-in engines run 100% offline:** Python, JavaScript, Lua, SQLite, Java, the Terminal, Markdown preview, and the Swing Form Designer never require network access.
 - **Optional Linux runtime downloads:** Only if you tap **Download Linux runtime** or install a language toolchain in **Settings → Runtimes**, PocketIDE downloads official Alpine Linux rootfs/packages over HTTPS (with SHA-256 verification for the base archive).

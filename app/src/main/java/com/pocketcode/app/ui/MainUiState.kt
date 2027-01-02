@@ -1,5 +1,7 @@
 package com.pocketcode.app.ui
 
+import com.pocketcode.app.ads.CodeCoinsUiState
+import com.pocketcode.app.ads.GatedAction
 import com.pocketcode.app.data.projects.OpenedProject
 import com.pocketcode.app.data.projects.ProjectFile
 import com.pocketcode.app.data.runtimes.LinuxRuntimeUiState
@@ -214,6 +216,10 @@ sealed interface Overlay {
     data class ConfirmDelete(val paths: List<String>) : Overlay
 }
 
+data class CodeCoinsPrompt(
+    val requiredAction: GatedAction? = null,
+)
+
 data class MainUiState(
     val settings: AppSettings = AppSettings(),
     val settingsLoaded: Boolean = false,
@@ -263,6 +269,8 @@ data class MainUiState(
     val pendingPushes: Int = 0,
     val pushFailure: String? = null,
     val update: UpdateUiState = UpdateUiState(),
+    val codeCoins: CodeCoinsUiState = CodeCoinsUiState(),
+    val codeCoinsDialog: CodeCoinsPrompt? = null,
 ) {
     val activeTab: EditorTab? get() = tabs.firstOrNull { it.path == activePath }
 

@@ -34,3 +34,9 @@
 -dontwarn org.mozilla.javascript.**
 -dontwarn org.eclipse.jdt.**
 -dontwarn com.android.tools.r8.**
+
+# Unity Ads SDK
+-keep class com.unity3d.ads.** { *; }
+-keep class com.unity3d.services.** { *; }
+-dontwarn com.unity3d.ads.**
+-dontwarn com.unity3d.services.**

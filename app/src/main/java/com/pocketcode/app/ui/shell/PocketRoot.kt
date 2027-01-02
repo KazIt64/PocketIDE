@@ -64,6 +64,7 @@ import com.pocketcode.app.ui.MainUiState
 import com.pocketcode.app.ui.MainViewModel
 import com.pocketcode.app.ui.Overlay
 import com.pocketcode.app.ui.Panel
+import com.pocketcode.app.ui.dialogs.CodeCoinsDialog
 import com.pocketcode.app.ui.dialogs.ConfirmDeleteOverlay
 import com.pocketcode.app.ui.dialogs.ConflictDialog
 import com.pocketcode.app.ui.dialogs.ImportConflictDialog
@@ -164,7 +165,8 @@ fun PocketRoot(vm: MainViewModel) {
         }
     }
 
-    val consumesBack = state.importConflict != null ||
+    val consumesBack = state.codeCoinsDialog != null ||
+        state.importConflict != null ||
         state.onlineConsentPrompt ||
         state.overlay != null ||
         state.conflict != null ||
@@ -208,6 +210,7 @@ fun PocketRoot(vm: MainViewModel) {
             if (state.onlineConsentPrompt) OnlineConsentDialog(vm, state)
             ConflictDialog(vm, state)
             ImportConflictDialog(vm, state)
+            CodeCoinsDialog(vm, state)
             CompletionOverlay(vm, state)
         }
     }
@@ -233,6 +236,7 @@ private fun WelcomePane(vm: MainViewModel, state: MainUiState) {
             onOpenShortcuts = { vm.openShortcuts() },
             onToggleTheme = { vm.toggleTheme() },
             onNewProject = { vm.openNewProjectDialog() },
+            onOpenCodeCoins = { vm.openCodeCoinsDialog() },
             modifier = Modifier.weight(1f),
         )
     }

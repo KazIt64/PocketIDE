@@ -80,6 +80,8 @@ jobs:
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          UNITY_GAME_ID: ${{ secrets.UNITY_GAME_ID }}
+          UNITY_REWARDED_PLACEMENT: ${{ secrets.UNITY_REWARDED_PLACEMENT }}
         run: ./gradlew assembleRelease --console=plain
 
       - name: Verify native library page alignment
@@ -173,18 +175,19 @@ jobs:
 
           ### What's New in v${VERSION}
 
-          #### 100% Ad-Free & Unrestricted (For Now)
-          - Temporarily removed all ad SDKs, rewarded ad gates, update interstitials, and **CodeCoins** so every feature works seamlessly with zero interruptions
-          - Opening folders, creating projects from templates, Swing \`.java\` export, Wi-Fi QR Live Preview sharing, and in-app updates are completely unlocked and ad-free
-          - Smaller, cleaner APK with no ad network permissions or SDK overhead
+          #### Rebuilt CodeCoins & Direct Unity Ads
+          - Rebuilt **CodeCoins** from scratch on a single, lightweight **Unity Ads** integration (no heavy multi-network mediation bloat)
+          - Start with **10.0 CodeCoins** and earn **+2.0 CodeCoins** per completed rewarded video ad with **no daily ad cap** (just a brief 10s anti-spam pause) and silent background preloading
+          - CodeCoins are spent **only** when opening a folder (**0.5**) or creating a project from a template (**1.5**) — writing & running code, terminal, **Swing \`.java\` export**, **Wi-Fi QR Live Preview**, and in-app updates stay **100% free**
+          - Hardened ad loading with strict foreground timeouts so the Watch Ad button never gets stuck loading
 
           ### Updating from older versions
 
-          - **Already on v1.8.1–v2.0.6:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over your existing copy.
+          - **Already on v1.8.1–v2.0.7:** Update directly from inside PocketIDE (Settings → Updates) or install this APK right over your existing copy.
           - **On v1.7.0 or v1.8.0:** Those earlier builds used temporary CI keys, so uninstall the older copy once before installing \`pocket-code-${TAG}.apk\`. Project files stay safe in device storage.
 
           **Full changelog:** https://github.com/KazIt64/PocketIDE/releases/tag/${TAG}
-          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v2.0.6...${TAG}
+          **Compare:** https://github.com/KazIt64/PocketIDE/compare/v2.0.7...${TAG}
           EOF
           if [ "${SIGNING_ENABLED:-false}" != "true" ]; then
             printf '\n> **Signing note:** This build used the temporary debug signing fallback (certificate SHA-256 `%s`). Future updates signed with a different key will require a one-time manual reinstall.\n' "$SIGNING_SHA256" >> release-notes.md

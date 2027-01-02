@@ -18,6 +18,25 @@ val releaseStoreFile = (keystoreProperties.getProperty("storeFile")
     ?.let { rootProject.file(it) }
     ?.takeIf { it.exists() }
 
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+val unityGameId = (project.findProperty("UNITY_GAME_ID") as? String
+    ?: localProperties.getProperty("UNITY_GAME_ID")
+    ?: System.getenv("UNITY_GAME_ID"))
+    ?.trim()
+    .orEmpty()
+val unityRewardedPlacement = (project.findProperty("UNITY_REWARDED_PLACEMENT") as? String
+    ?: localProperties.getProperty("UNITY_REWARDED_PLACEMENT")
+    ?: System.getenv("UNITY_REWARDED_PLACEMENT"))
+    ?.trim()
+    ?.ifEmpty { "Rewarded_Android" }
+    ?: "Rewarded_Android"
+
+fun quoteBuildConfig(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 // Release signing is optional; CI reads keystore secrets from environment variables.
 
 android {
@@ -28,8 +47,8 @@ android {
         applicationId = "com.pocketcode.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 34
-        versionName = "2.0.7"
+        versionCode = 35
+        versionName = "2.0.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -55,10 +74,16 @@ android {
 
     buildTypes {
         debug {
+            // Fallback to Unity's sample test Game ID in debug builds so test ads work out of the box.
+            val debugUnityGameId = unityGameId.ifEmpty { "14851" }
+            buildConfigField("String", "UNITY_GAME_ID", quoteBuildConfig(debugUnityGameId))
+            buildConfigField("String", "UNITY_REWARDED_PLACEMENT", quoteBuildConfig(unityRewardedPlacement))
         }
         release {
             // Fall back to the debug key so CI releases stay installable without secrets.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            buildConfigField("String", "UNITY_GAME_ID", quoteBuildConfig(unityGameId))
+            buildConfigField("String", "UNITY_REWARDED_PLACEMENT", quoteBuildConfig(unityRewardedPlacement))
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -140,6 +165,9 @@ dependencies {
     implementation("com.github.termux.termux-app:terminal-view:v0.118.1") {
         exclude(group = "com.github.termux.termux-app", module = "terminal-emulator")
     }                                                     // Apache-2.0
+
+    // Rewarded video ads (Unity Ads direct SDK, single provider).
+    implementation("com.unity3d.ads:unity-ads:4.22.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

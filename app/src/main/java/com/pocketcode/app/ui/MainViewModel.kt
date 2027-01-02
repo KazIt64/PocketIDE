@@ -1,5 +1,6 @@
 package com.pocketcode.app.ui
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -15,6 +16,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.pocketcode.app.AppContainer
+import com.pocketcode.app.ads.GatedAction
+import com.pocketcode.app.ads.RewardedAdManager
 import com.pocketcode.app.data.projects.CursorPos
 import com.pocketcode.app.data.projects.OpenedProject
 import com.pocketcode.app.data.projects.PinnedItem
@@ -119,6 +122,7 @@ class MainViewModel(
     private val linuxEnvManager: LinuxEnvManager,
     private val updater: AppUpdater,
     private val previewController: PreviewController,
+    private val adManager: RewardedAdManager,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(MainUiState())
@@ -146,6 +150,7 @@ class MainViewModel(
 
     private var pendingNewProjectName: String? = null
     private var pendingNewProjectTemplateId: String = "html"
+    private var pendingCoinAction: (() -> Unit)? = null
 
     private val completionManager = CompletionManager()
 
@@ -213,6 +218,13 @@ class MainViewModel(
                 _state.update { it.copy(preview = preview) }
             }
         }
+        viewModelScope.launch {
+            adManager.state.collect { coins ->
+                _state.update { it.copy(codeCoins = coins) }
+            }
+        }
+        // Warm up Unity Ads silently in the background so Watch Ad opens instantly.
+        adManager.preloadIfReady()
         viewModelScope.launch {
             settingsRepo.settings.collect { settings ->
                 val previous = lastAppliedSettings
@@ -416,6 +428,10 @@ class MainViewModel(
 
     fun handleEscape(): Boolean {
         val s = _state.value
+        if (s.codeCoinsDialog != null) {
+            closeCodeCoinsDialog()
+            return true
+        }
         if (s.importConflict != null) {
             cancelImport()
             return true
@@ -846,6 +862,12 @@ class MainViewModel(
     // --- Project / Folder Picker ---
 
     fun requestOpenFolderPicker() {
+        if (!adManager.canAfford(GatedAction.OPEN_FOLDER)) {
+            openCodeCoinsDialog(GatedAction.OPEN_FOLDER) {
+                folderPickerRequests.tryEmit(Unit)
+            }
+            return
+        }
         folderPickerRequests.tryEmit(Unit)
     }
 
@@ -862,6 +884,12 @@ class MainViewModel(
     }
 
     fun openProject(uri: Uri) {
+        if (!adManager.canAfford(GatedAction.OPEN_FOLDER)) {
+            openCodeCoinsDialog(GatedAction.OPEN_FOLDER) {
+                openProject(uri)
+            }
+            return
+        }
         pendingNewProjectName = null
         viewModelScope.launch {
             _state.update { it.copy(loadingProject = true, message = null) }
@@ -875,6 +903,7 @@ class MainViewModel(
             syncer.detach()
             val result = repo.openProject(uri)
             if (result.isSuccess) {
+                adManager.spend(GatedAction.OPEN_FOLDER)
                 val opened = result.getOrThrow()
                 syncer.attach(WorkspaceSyncer.ProjectRef(opened.projectId, opened.uri, opened.name))
                 conflictFingerprint = null
@@ -1022,6 +1051,12 @@ class MainViewModel(
     }
 
     fun openNewProjectDialog() {
+        if (!adManager.canAfford(GatedAction.CREATE_TEMPLATE)) {
+            openCodeCoinsDialog(GatedAction.CREATE_TEMPLATE) {
+                openNewProjectDialog()
+            }
+            return
+        }
         _state.update { it.copy(overlay = Overlay.Input(action = InputAction.NewProject, title = "New project from template", initial = "", hint = "Project name, e.g. my-website")) }
     }
 
@@ -1043,10 +1078,21 @@ class MainViewModel(
                 viewModelScope.launch { createFolder(path) }
             }
             is InputAction.NewProject -> {
-                pendingNewProjectName = result.trim()
-                pendingNewProjectTemplateId = _state.value.newProjectTemplateId
-                folderPickerRequests.tryEmit(Unit)
-                showMessage("Choose where to create \"${result.trim()}\"")
+                val trimmedName = result.trim()
+                val tplId = _state.value.newProjectTemplateId
+                if (!adManager.canAfford(GatedAction.CREATE_TEMPLATE)) {
+                    openCodeCoinsDialog(GatedAction.CREATE_TEMPLATE) {
+                        pendingNewProjectName = trimmedName
+                        pendingNewProjectTemplateId = tplId
+                        folderPickerRequests.tryEmit(Unit)
+                        showMessage("Choose where to create \"$trimmedName\"")
+                    }
+                } else {
+                    pendingNewProjectName = trimmedName
+                    pendingNewProjectTemplateId = tplId
+                    folderPickerRequests.tryEmit(Unit)
+                    showMessage("Choose where to create \"$trimmedName\"")
+                }
             }
             is InputAction.Rename -> {
                 viewModelScope.launch { renameFile(action.path, result.trim()) }
@@ -1100,6 +1146,7 @@ class MainViewModel(
                 showMessage(error)
                 return@launch
             }
+            adManager.spend(GatedAction.CREATE_TEMPLATE)
             syncer.attach(WorkspaceSyncer.ProjectRef(base.projectId, base.uri, base.name))
             conflictFingerprint = null
             dismissedRemote.clear()
@@ -4352,8 +4399,46 @@ class MainViewModel(
                     container.linuxEnvManager,
                     container.appUpdater,
                     container.previewController,
+                    container.adManager,
                 )
             }
+        }
+    }
+
+    // --- CodeCoins & Rewarded Ads (Unity Ads direct) ---
+
+    fun openCodeCoinsDialog(
+        requiredAction: GatedAction? = null,
+        onFunded: (() -> Unit)? = null,
+    ) {
+        pendingCoinAction = onFunded
+        adManager.refreshTimers()
+        adManager.preloadIfReady()
+        _state.update { it.copy(codeCoinsDialog = CodeCoinsPrompt(requiredAction = requiredAction)) }
+    }
+
+    fun closeCodeCoinsDialog() {
+        pendingCoinAction = null
+        _state.update { it.copy(codeCoinsDialog = null) }
+    }
+
+    fun refreshCodeCoinsTimers() {
+        adManager.refreshTimers()
+    }
+
+    fun watchRewardedAd(activity: Activity) {
+        adManager.watchAd(activity) {
+            resumePendingCoinActionIfFunded()
+        }
+    }
+
+    private fun resumePendingCoinActionIfFunded() {
+        val required = _state.value.codeCoinsDialog?.requiredAction ?: return
+        val action = pendingCoinAction ?: return
+        if (adManager.canAfford(required)) {
+            pendingCoinAction = null
+            _state.update { it.copy(codeCoinsDialog = null) }
+            action()
         }
     }
 

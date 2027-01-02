@@ -49,6 +49,57 @@ fun UpdatesSection(vm: MainViewModel, state: MainUiState) {
     val release = u.release
     val versionName = u.currentVersion.ifBlank { BuildConfig.VERSION_NAME }
     val versionCode = if (u.currentVersionCode > 0L) u.currentVersionCode else BuildConfig.VERSION_CODE.toLong()
+    val coins = state.codeCoins
+
+    PocketSectionLabel("CodeCoins")
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.bg)
+                .border(1.dp, colors.ln, RoundedCornerShape(10.dp))
+                .padding(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = PocketIcons.Star,
+                        contentDescription = null,
+                        tint = colors.run,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "${coins.balanceLabel} CodeCoins",
+                        color = colors.fg,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Text(
+                    text = "Used only for opening folders (0.5) and creating projects from templates (1.5). Watch a Unity rewarded ad for +2.0 CodeCoins anytime.",
+                    color = colors.dm,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                UpdateActionRow {
+                    PocketButton(
+                        text = "Open CodeCoins",
+                        onClick = { vm.openCodeCoinsDialog() },
+                        primary = true,
+                        height = 44.dp,
+                    )
+                }
+            }
+        }
+    }
 
     PocketSectionLabel("Updates")
     Column(

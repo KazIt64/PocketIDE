@@ -32,11 +32,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +51,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.pocketcode.app.ads.CodeCoinPolicy
+import com.pocketcode.app.ads.GatedAction
+import com.pocketcode.app.ads.findActivity
 import com.pocketcode.app.data.projects.ProjectFile
 import com.pocketcode.app.data.projects.Templates
 import com.pocketcode.app.data.update.UpdatePhase
@@ -676,6 +681,167 @@ fun TemplateCards(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Single-currency CodeCoins wallet & Unity Ads rewarded dialog. */
+@Composable
+fun CodeCoinsDialog(vm: MainViewModel, state: MainUiState) {
+    val prompt = state.codeCoinsDialog ?: return
+    val colors = LocalPocketColors.current
+    val coins = state.codeCoins
+    val context = LocalContext.current
+
+    LaunchedEffect(prompt, coins.cooldownRemainingSec) {
+        if (coins.cooldownRemainingSec > 0L) {
+            delay(1_000L)
+            vm.refreshCodeCoinsTimers()
+        }
+    }
+
+    OverlayFrame(
+        title = "CodeCoins",
+        onClose = { vm.closeCodeCoinsDialog() },
+        maxWidth = 440.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Balance card
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.bg)
+                    .border(1.dp, colors.ln, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = PocketIcons.Star,
+                    contentDescription = null,
+                    tint = colors.run,
+                    modifier = Modifier.size(26.dp),
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "${coins.balanceLabel} CodeCoins",
+                        color = colors.fg,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Coding, running, terminal, Swing export & Wi-Fi preview are always free.",
+                        color = colors.dm,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            // Optional shortfall banner when opened by a gated feature
+            val required = prompt.requiredAction
+            if (required != null) {
+                val neededTenths = (required.costTenths - coins.balanceTenths).coerceAtLeast(0)
+                val costLabel = CodeCoinPolicy.format(required.costTenths)
+                val notice = if (neededTenths > 0) {
+                    "${required.label} costs $costLabel CodeCoins — earn ${CodeCoinPolicy.format(neededTenths)} more to continue."
+                } else {
+                    "You have enough CodeCoins for ${required.label}."
+                }
+                Text(
+                    text = notice,
+                    color = colors.ac,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+
+            // Action cost summary
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.pn2)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "COSTS",
+                    color = colors.dm,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                for (action in GatedAction.entries) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = action.label,
+                            color = colors.fg,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            text = "${CodeCoinPolicy.format(action.costTenths)} coins",
+                            color = colors.dm,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+
+            // Live ad status feedback
+            if (!coins.statusMessage.isNullOrBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (coins.loadingAd) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = colors.ac,
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                    Text(
+                        text = coins.statusMessage,
+                        color = colors.dm,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            // Watch rewarded ad button (Unity Ads, +2.0 CodeCoins, no daily cap)
+            val rewardLabel = CodeCoinPolicy.format(CodeCoinPolicy.REWARD_AD_TENTHS)
+            val watchEnabled = coins.adsConfigured &&
+                !coins.loadingAd &&
+                !coins.showingAd &&
+                coins.cooldownRemainingSec == 0L
+            val watchLabel = when {
+                !coins.adsConfigured -> "Ads unavailable in this build"
+                coins.loadingAd -> "Loading ad…"
+                coins.showingAd -> "Playing ad…"
+                coins.cooldownRemainingSec > 0L -> "Watch ad in ${coins.cooldownRemainingSec}s"
+                else -> "Watch ad (+$rewardLabel CodeCoins)"
+            }
+            PocketButton(
+                text = watchLabel,
+                onClick = {
+                    val activity = context.findActivity()
+                    if (activity != null) vm.watchRewardedAd(activity)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                primary = true,
+                enabled = watchEnabled,
+                height = 46.dp,
+            )
         }
     }
 }
