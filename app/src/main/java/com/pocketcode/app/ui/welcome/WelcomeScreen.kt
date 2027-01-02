@@ -148,7 +148,7 @@ fun WelcomeScreen(
                         }
                     }
                     CodeCoinsPill(
-                        balance = state.codeCoins.balanceLabel,
+                        balance = if (state.codeCoins.freePassActive) "Free" else state.codeCoins.balanceLabel,
                         onClick = onOpenCodeCoins,
                     )
                     Row(
@@ -588,7 +588,7 @@ private fun ClassicWelcomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CodeCoinsPill(
-                    balance = state.codeCoins.balanceLabel,
+                    balance = if (state.codeCoins.freePassActive) "Free" else state.codeCoins.balanceLabel,
                     onClick = onOpenCodeCoins,
                 )
                 Row {

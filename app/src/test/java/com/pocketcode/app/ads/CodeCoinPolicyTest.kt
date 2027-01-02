@@ -48,6 +48,35 @@ class CodeCoinPolicyTest {
     }
 
     @Test
+    fun `12h free pass stays active for 12 hours and formats remaining time`() {
+        val t0 = 1_700_000_000_000L
+        assertEquals(2, CodeCoinPolicy.FREE_PASS_ADS_REQUIRED)
+        val expiry = CodeCoinPolicy.grantFreePassExpiry(t0)
+        assertTrue(CodeCoinPolicy.isFreePassActive(expiry, t0))
+        assertEquals("12h", CodeCoinPolicy.freePassRemainingLabel(expiry, t0))
+
+        val plus2h30m = t0 + (2L * 60L + 30L) * 60L * 1000L
+        assertTrue(CodeCoinPolicy.isFreePassActive(expiry, plus2h30m))
+        assertEquals("9h 30m", CodeCoinPolicy.freePassRemainingLabel(expiry, plus2h30m))
+
+        val plus12h = t0 + CodeCoinPolicy.FREE_PASS_DURATION_MS
+        assertFalse(CodeCoinPolicy.isFreePassActive(expiry, plus12h))
+        assertEquals("", CodeCoinPolicy.freePassRemainingLabel(expiry, plus12h))
+
+        // Immediately after 12h ends, a 5h reuse cooldown starts before the 12h pass can be earned again.
+        assertTrue(CodeCoinPolicy.isFreePassOnCooldown(expiry, plus12h))
+        assertEquals("5h", CodeCoinPolicy.freePassCooldownRemainingLabel(expiry, plus12h))
+
+        val plus12h30m = plus12h + 30L * 60L * 1000L
+        assertTrue(CodeCoinPolicy.isFreePassOnCooldown(expiry, plus12h30m))
+        assertEquals("4h 30m", CodeCoinPolicy.freePassCooldownRemainingLabel(expiry, plus12h30m))
+
+        val plus17h = plus12h + CodeCoinPolicy.FREE_PASS_REUSE_COOLDOWN_MS
+        assertFalse(CodeCoinPolicy.isFreePassOnCooldown(expiry, plus17h))
+        assertEquals("", CodeCoinPolicy.freePassCooldownRemainingLabel(expiry, plus17h))
+    }
+
+    @Test
     fun `no-fill backoff escalates 10s to 20s to 40s and caps`() {
         assertEquals(0L, CodeCoinPolicy.noFillBackoffMs(0))
         assertEquals(10_000L, CodeCoinPolicy.noFillBackoffMs(1))

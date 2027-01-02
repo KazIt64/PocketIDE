@@ -17,6 +17,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.pocketcode.app.AppContainer
 import com.pocketcode.app.ads.GatedAction
+import com.pocketcode.app.ads.RewardGoal
 import com.pocketcode.app.ads.RewardedAdManager
 import com.pocketcode.app.data.projects.CursorPos
 import com.pocketcode.app.data.projects.OpenedProject
@@ -4426,8 +4427,8 @@ class MainViewModel(
         adManager.refreshTimers()
     }
 
-    fun watchRewardedAd(activity: Activity) {
-        adManager.watchAd(activity) {
+    fun watchRewardedAd(activity: Activity, goal: RewardGoal = RewardGoal.COINS) {
+        adManager.watchAd(activity, goal) {
             resumePendingCoinActionIfFunded()
         }
     }

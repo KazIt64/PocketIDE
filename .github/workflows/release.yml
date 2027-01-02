@@ -176,8 +176,9 @@ jobs:
           ### What's New in v${VERSION}
 
           #### Rebuilt CodeCoins & Direct Unity Ads
-          - Rebuilt **CodeCoins** from scratch on a single, lightweight **Unity Ads** integration (no heavy multi-network mediation bloat)
-          - Start with **10.0 CodeCoins** and earn **+2.0 CodeCoins** per completed rewarded video ad with **no daily ad cap** (60s cooldown between ads) and silent background preloading
+          - Rebuilt **CodeCoins** from scratch on a single, lightweight **Unity Ads** integration (no heavy multi-network mediation bloat, live production ads with test mode off)
+          - Start with **10.0 CodeCoins** and earn **+2.0 CodeCoins** per completed rewarded video ad with **no daily ad cap** (60s cooldown between `+2.0` ads) and silent background preloading
+          - **New 12-Hour Free Pass:** Watch **2 rewarded ads** back-to-back (no wait between the 2 ads) to remove all CodeCoins costs for **12 hours** (followed by a **5-hour** cooldown before it can be activated again)
           - CodeCoins are spent **only** when opening a folder (**0.5**) or creating a project from a template (**1.5**) — writing & running code, terminal, **Swing \`.java\` export**, **Wi-Fi QR Live Preview**, and in-app updates stay **100% free**
           - Hardened ad loading with strict foreground timeouts so the Watch Ad button never gets stuck loading
 

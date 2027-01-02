@@ -34,7 +34,7 @@ class RewardedAdManager(
     private val placementId: String = BuildConfig.UNITY_REWARDED_PLACEMENT.trim()
         .ifEmpty { DEFAULT_PLACEMENT }
     private val adsConfigured: Boolean = gameId.isNotEmpty()
-    private val testMode: Boolean = BuildConfig.DEBUG
+    private val testMode: Boolean = BuildConfig.UNITY_TEST_MODE
 
     private var initializing = false
     private var loadingPlacement = false
@@ -44,6 +44,7 @@ class RewardedAdManager(
     private var nextAllowedLoadAtMs = 0L
 
     private var pendingActivityRef: WeakReference<Activity>? = null
+    private var pendingGoal: RewardGoal = RewardGoal.COINS
     private var pendingOnRewarded: (() -> Unit)? = null
     private var foregroundTimeoutRunnable: Runnable? = null
 
@@ -60,10 +61,17 @@ class RewardedAdManager(
     fun balanceTenths(): Int =
         prefs.getInt(KEY_BALANCE_TENTHS, CodeCoinPolicy.INITIAL_TENTHS).coerceAtLeast(0)
 
+    fun isFreePassActive(): Boolean =
+        CodeCoinPolicy.isFreePassActive(prefs.getLong(KEY_FREE_PASS_EXPIRES_MS, 0L), nowMs())
+
     fun canAfford(action: GatedAction): Boolean =
-        CodeCoinPolicy.canAfford(balanceTenths(), action.costTenths)
+        isFreePassActive() || CodeCoinPolicy.canAfford(balanceTenths(), action.costTenths)
 
     fun spend(action: GatedAction): Boolean {
+        if (isFreePassActive()) {
+            refreshState(clearStatus = false)
+            return true
+        }
         val next = CodeCoinPolicy.spend(balanceTenths(), action.costTenths) ?: return false
         prefs.edit().putInt(KEY_BALANCE_TENTHS, next).apply()
         refreshState(clearStatus = false)
@@ -87,29 +95,50 @@ class RewardedAdManager(
         }
     }
 
-    fun watchAd(activity: Activity, onRewarded: () -> Unit = {}) {
+    fun watchAd(
+        activity: Activity,
+        goal: RewardGoal = RewardGoal.COINS,
+        onRewarded: () -> Unit = {},
+    ) {
         mainHandler.post {
             if (!adsConfigured) {
                 refreshState(statusMessage = "Rewarded ads aren't configured in this build.")
                 return@post
             }
             if (showingAd || pendingActivityRef != null) return@post
+            if (goal == RewardGoal.FREE_PASS_12H) {
+                if (isFreePassActive()) {
+                    refreshState(statusMessage = "12h Free Pass is already active!")
+                    return@post
+                }
+                val cooldownLabel = CodeCoinPolicy.freePassCooldownRemainingLabel(
+                    prefs.getLong(KEY_FREE_PASS_EXPIRES_MS, 0L),
+                    nowMs(),
+                )
+                if (cooldownLabel.isNotEmpty()) {
+                    refreshState(statusMessage = "12h Free Pass available again in $cooldownLabel.")
+                    return@post
+                }
+            }
 
-            val cooldown = CodeCoinPolicy.adCooldownRemainingSec(
-                prefs.getLong(KEY_LAST_AD_COMPLETED_MS, 0L),
-                nowMs(),
-            )
-            if (cooldown > 0L) {
-                refreshState(statusMessage = "Please wait ${cooldown}s before watching another ad.")
-                return@post
+            if (goal == RewardGoal.COINS) {
+                val cooldown = CodeCoinPolicy.adCooldownRemainingSec(
+                    prefs.getLong(KEY_LAST_AD_COMPLETED_MS, 0L),
+                    nowMs(),
+                )
+                if (cooldown > 0L) {
+                    refreshState(statusMessage = "Please wait ${cooldown}s before watching another ad.")
+                    return@post
+                }
             }
 
             if (adLoaded) {
-                showLoadedAd(activity, onRewarded)
+                showLoadedAd(activity, goal, onRewarded)
                 return@post
             }
 
             pendingActivityRef = WeakReference(activity)
+            pendingGoal = goal
             pendingOnRewarded = onRewarded
             scheduleForegroundTimeout(
                 if (UnityAds.isInitialized) FOREGROUND_TIMEOUT_MS else COLD_INIT_TIMEOUT_MS,
@@ -184,10 +213,11 @@ class RewardedAdManager(
                             Log.d(TAG, "network=unity loaded=$loadedPlacementId")
 
                             val activity = pendingActivityRef?.get()
+                            val goal = pendingGoal
                             val onRewarded = pendingOnRewarded
                             clearForegroundRequest()
                             if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
-                                showLoadedAd(activity, onRewarded ?: {})
+                                showLoadedAd(activity, goal, onRewarded ?: {})
                             } else {
                                 refreshState(clearStatus = true)
                             }
@@ -222,7 +252,7 @@ class RewardedAdManager(
         }
     }
 
-    private fun showLoadedAd(activity: Activity, onRewarded: () -> Unit) {
+    private fun showLoadedAd(activity: Activity, goal: RewardGoal, onRewarded: () -> Unit) {
         if (activity.isFinishing || activity.isDestroyed) {
             refreshState(statusMessage = "Unable to show ad right now.")
             return
@@ -265,15 +295,42 @@ class RewardedAdManager(
                         mainHandler.post {
                             showingAd = false
                             if (state == UnityAds.UnityAdsShowCompletionState.COMPLETED) {
-                                val next = CodeCoinPolicy.addReward(balanceTenths())
-                                prefs.edit()
-                                    .putInt(KEY_BALANCE_TENTHS, next)
-                                    .putLong(KEY_LAST_AD_COMPLETED_MS, nowMs())
-                                    .apply()
-                                refreshState(statusMessage = "+$rewardLabel CodeCoins earned!")
+                                val now = nowMs()
+                                when (goal) {
+                                    RewardGoal.COINS -> {
+                                        val next = CodeCoinPolicy.addReward(balanceTenths())
+                                        prefs.edit()
+                                            .putInt(KEY_BALANCE_TENTHS, next)
+                                            .putLong(KEY_LAST_AD_COMPLETED_MS, now)
+                                            .apply()
+                                        refreshState(statusMessage = "+$rewardLabel CodeCoins earned!")
+                                    }
+                                    RewardGoal.FREE_PASS_12H -> {
+                                        val nextProgress = prefs.getInt(KEY_FREE_PASS_AD_PROGRESS, 0).coerceAtLeast(0) + 1
+                                        if (nextProgress >= CodeCoinPolicy.FREE_PASS_ADS_REQUIRED) {
+                                            val expiresAt = CodeCoinPolicy.grantFreePassExpiry(now)
+                                            prefs.edit()
+                                                .putInt(KEY_FREE_PASS_AD_PROGRESS, 0)
+                                                .putLong(KEY_FREE_PASS_EXPIRES_MS, expiresAt)
+                                                .apply()
+                                            refreshState(statusMessage = "12h Free Pass unlocked! No CodeCoins cost for 12h.")
+                                        } else {
+                                            prefs.edit()
+                                                .putInt(KEY_FREE_PASS_AD_PROGRESS, nextProgress)
+                                                .apply()
+                                            val remaining = CodeCoinPolicy.FREE_PASS_ADS_REQUIRED - nextProgress
+                                            refreshState(statusMessage = "$nextProgress/${CodeCoinPolicy.FREE_PASS_ADS_REQUIRED} ads done — watch $remaining more for 12h free!")
+                                        }
+                                    }
+                                }
                                 onRewarded()
                             } else {
-                                refreshState(statusMessage = "Watch the full ad to earn +$rewardLabel CodeCoins.")
+                                val msg = if (goal == RewardGoal.FREE_PASS_12H) {
+                                    "Watch the full ad to count toward the 12h Free Pass."
+                                } else {
+                                    "Watch the full ad to earn +$rewardLabel CodeCoins."
+                                }
+                                refreshState(statusMessage = msg)
                             }
                             preloadIfReady()
                         }
@@ -340,8 +397,17 @@ class RewardedAdManager(
     private fun buildUiState(statusMessage: String? = null): CodeCoinsUiState {
         val now = nowMs()
         val lastAd = prefs.getLong(KEY_LAST_AD_COMPLETED_MS, 0L)
+        val freePassExpires = prefs.getLong(KEY_FREE_PASS_EXPIRES_MS, 0L)
+        val freeActive = CodeCoinPolicy.isFreePassActive(freePassExpires, now)
+        val freeCooldownLabel = CodeCoinPolicy.freePassCooldownRemainingLabel(freePassExpires, now)
+        val progress = if (freeActive || freeCooldownLabel.isNotEmpty()) 0 else prefs.getInt(KEY_FREE_PASS_AD_PROGRESS, 0)
+            .coerceIn(0, CodeCoinPolicy.FREE_PASS_ADS_REQUIRED - 1)
         return CodeCoinsUiState(
             balanceTenths = balanceTenths(),
+            freePassActive = freeActive,
+            freePassRemainingLabel = CodeCoinPolicy.freePassRemainingLabel(freePassExpires, now),
+            freePassCooldownLabel = freeCooldownLabel,
+            freePassAdProgress = progress,
             adsConfigured = adsConfigured,
             adReady = adLoaded,
             loadingAd = pendingActivityRef != null,
@@ -356,6 +422,8 @@ class RewardedAdManager(
         private const val PREFS_NAME = "pocket_code_coins"
         private const val KEY_BALANCE_TENTHS = "balance_tenths"
         private const val KEY_LAST_AD_COMPLETED_MS = "last_ad_completed_ms"
+        private const val KEY_FREE_PASS_EXPIRES_MS = "free_pass_expires_ms"
+        private const val KEY_FREE_PASS_AD_PROGRESS = "free_pass_ad_progress"
         private const val DEFAULT_PLACEMENT = "Rewarded_Android"
         private const val FOREGROUND_TIMEOUT_MS = 12_000L
         private const val COLD_INIT_TIMEOUT_MS = 20_000L

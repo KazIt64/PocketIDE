@@ -53,6 +53,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.pocketcode.app.ads.CodeCoinPolicy
 import com.pocketcode.app.ads.GatedAction
+import com.pocketcode.app.ads.RewardGoal
 import com.pocketcode.app.ads.findActivity
 import com.pocketcode.app.data.projects.ProjectFile
 import com.pocketcode.app.data.projects.Templates
@@ -731,14 +732,22 @@ fun CodeCoinsDialog(vm: MainViewModel, state: MainUiState) {
                 )
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "${coins.balanceLabel} CodeCoins",
+                        text = if (coins.freePassActive) {
+                            "${coins.balanceLabel} CodeCoins · Free ${coins.freePassRemainingLabel}"
+                        } else {
+                            "${coins.balanceLabel} CodeCoins"
+                        },
                         color = colors.fg,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Coding, running, terminal, Swing export & Wi-Fi preview are always free.",
-                        color = colors.dm,
+                        text = if (coins.freePassActive) {
+                            "12h Free Pass active — no CodeCoins spent for ${coins.freePassRemainingLabel}."
+                        } else {
+                            "Coding, running, terminal, Swing export & Wi-Fi preview are always free."
+                        },
+                        color = if (coins.freePassActive) colors.ok else colors.dm,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -835,12 +844,38 @@ fun CodeCoinsDialog(vm: MainViewModel, state: MainUiState) {
                 text = watchLabel,
                 onClick = {
                     val activity = context.findActivity()
-                    if (activity != null) vm.watchRewardedAd(activity)
+                    if (activity != null) vm.watchRewardedAd(activity, RewardGoal.COINS)
                 },
                 modifier = Modifier.fillMaxWidth(),
                 primary = true,
                 enabled = watchEnabled,
                 height = 46.dp,
+            )
+
+            // Option 2: Watch 2 ads for 12h no-cost CodeCoins (no 60s timer between the 2 ads; 5h wait after 12h ends)
+            val passEnabled = coins.adsConfigured &&
+                !coins.loadingAd &&
+                !coins.showingAd &&
+                !coins.freePassActive &&
+                !coins.freePassOnCooldown
+            val passLabel = when {
+                coins.freePassActive -> "12h Free active (${coins.freePassRemainingLabel} left)"
+                coins.freePassOnCooldown -> "12h Free available in ${coins.freePassCooldownLabel}"
+                !coins.adsConfigured -> "12h Free unavailable in this build"
+                coins.loadingAd -> "Loading ad…"
+                coins.showingAd -> "Playing ad…"
+                coins.freePassAdProgress > 0 -> "Watch 2nd ad → Free for 12h (${coins.freePassAdProgress}/${CodeCoinPolicy.FREE_PASS_ADS_REQUIRED})"
+                else -> "Watch 2 ads → No cost for 12h (0/${CodeCoinPolicy.FREE_PASS_ADS_REQUIRED})"
+            }
+            PocketButton(
+                text = passLabel,
+                onClick = {
+                    val activity = context.findActivity()
+                    if (activity != null) vm.watchRewardedAd(activity, RewardGoal.FREE_PASS_12H)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = passEnabled,
+                height = 44.dp,
             )
         }
     }

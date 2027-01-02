@@ -78,12 +78,14 @@ android {
             val debugUnityGameId = unityGameId.ifEmpty { "14851" }
             buildConfigField("String", "UNITY_GAME_ID", quoteBuildConfig(debugUnityGameId))
             buildConfigField("String", "UNITY_REWARDED_PLACEMENT", quoteBuildConfig(unityRewardedPlacement))
+            buildConfigField("boolean", "UNITY_TEST_MODE", "true")
         }
         release {
             // Fall back to the debug key so CI releases stay installable without secrets.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             buildConfigField("String", "UNITY_GAME_ID", quoteBuildConfig(unityGameId))
             buildConfigField("String", "UNITY_REWARDED_PLACEMENT", quoteBuildConfig(unityRewardedPlacement))
+            buildConfigField("boolean", "UNITY_TEST_MODE", "false")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

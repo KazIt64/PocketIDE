@@ -78,14 +78,18 @@ fun UpdatesSection(vm: MainViewModel, state: MainUiState) {
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "${coins.balanceLabel} CodeCoins",
+                        text = if (coins.freePassActive) {
+                            "${coins.balanceLabel} CodeCoins · Free ${coins.freePassRemainingLabel}"
+                        } else {
+                            "${coins.balanceLabel} CodeCoins"
+                        },
                         color = colors.fg,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
                 Text(
-                    text = "Used only for opening folders (0.5) and creating projects from templates (1.5). Watch a Unity rewarded ad for +2.0 CodeCoins anytime.",
+                    text = "Used only for opening folders (0.5) and creating projects from templates (1.5). Watch 1 ad for +2.0 CodeCoins or 2 ads for 12h with zero coin cost.",
                     color = colors.dm,
                     style = MaterialTheme.typography.bodySmall,
                 )

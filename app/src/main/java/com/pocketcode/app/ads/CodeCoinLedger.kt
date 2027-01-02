@@ -6,6 +6,12 @@ enum class GatedAction(val costTenths: Int, val label: String) {
     CREATE_TEMPLATE(15, "Create project from template"),
 }
 
+/** What a completed rewarded ad unlocks. */
+enum class RewardGoal {
+    COINS,
+    FREE_PASS_12H,
+}
+
 /**
  * Pure JVM-testable CodeCoins ledger stored in exact tenths (10 = 1.0 CodeCoin)
  * so balances like 10.0 -> 9.5 -> 8.0 never suffer floating-point drift.
@@ -13,6 +19,9 @@ enum class GatedAction(val costTenths: Int, val label: String) {
 object CodeCoinPolicy {
     const val INITIAL_TENTHS: Int = 100         // 10.0 CodeCoins on first install
     const val REWARD_AD_TENTHS: Int = 20        // +2.0 CodeCoins per completed rewarded ad
+    const val FREE_PASS_ADS_REQUIRED: Int = 2   // 2 completed ads unlock 12h no-cost CodeCoins
+    const val FREE_PASS_DURATION_MS: Long = 12L * 60L * 60L * 1000L
+    const val FREE_PASS_REUSE_COOLDOWN_MS: Long = 5L * 60L * 60L * 1000L
     const val AD_COOLDOWN_MS: Long = 60_000L    // 60s cooldown between rewarded ads, no daily cap
     const val MAX_TENTHS: Int = 999_990         // 99999.0 ceiling
 
@@ -33,6 +42,33 @@ object CodeCoinPolicy {
         return "${safe / 10}.${safe % 10}"
     }
 
+    fun isFreePassActive(expiresAtMs: Long, nowMs: Long): Boolean = expiresAtMs > nowMs
+
+    fun grantFreePassExpiry(nowMs: Long): Long = nowMs + FREE_PASS_DURATION_MS
+
+    fun isFreePassOnCooldown(expiresAtMs: Long, nowMs: Long): Boolean =
+        expiresAtMs > 0L && nowMs >= expiresAtMs && nowMs < expiresAtMs + FREE_PASS_REUSE_COOLDOWN_MS
+
+    fun freePassRemainingLabel(expiresAtMs: Long, nowMs: Long): String =
+        formatDurationLabel((expiresAtMs - nowMs).coerceAtLeast(0L))
+
+    fun freePassCooldownRemainingLabel(expiresAtMs: Long, nowMs: Long): String {
+        if (!isFreePassOnCooldown(expiresAtMs, nowMs)) return ""
+        return formatDurationLabel((expiresAtMs + FREE_PASS_REUSE_COOLDOWN_MS - nowMs).coerceAtLeast(0L))
+    }
+
+    private fun formatDurationLabel(remMs: Long): String {
+        if (remMs <= 0L) return ""
+        val totalMinutes = (remMs / 60_000L).coerceAtLeast(1L)
+        val hours = totalMinutes / 60L
+        val mins = totalMinutes % 60L
+        return when {
+            hours >= 1L && mins > 0L -> "${hours}h ${mins}m"
+            hours >= 1L -> "${hours}h"
+            else -> "${mins}m"
+        }
+    }
+
     fun adCooldownRemainingSec(lastAdCompletedAtMs: Long, nowMs: Long): Long {
         if (lastAdCompletedAtMs <= 0L) return 0L
         val elapsed = nowMs - lastAdCompletedAtMs
@@ -49,6 +85,10 @@ object CodeCoinPolicy {
 
 data class CodeCoinsUiState(
     val balanceTenths: Int = CodeCoinPolicy.INITIAL_TENTHS,
+    val freePassActive: Boolean = false,
+    val freePassRemainingLabel: String = "",
+    val freePassCooldownLabel: String = "",
+    val freePassAdProgress: Int = 0,
     val adsConfigured: Boolean = false,
     val adReady: Boolean = false,
     val loadingAd: Boolean = false,
@@ -57,4 +97,5 @@ data class CodeCoinsUiState(
     val statusMessage: String? = null,
 ) {
     val balanceLabel: String get() = CodeCoinPolicy.format(balanceTenths)
+    val freePassOnCooldown: Boolean get() = freePassCooldownLabel.isNotEmpty()
 }
