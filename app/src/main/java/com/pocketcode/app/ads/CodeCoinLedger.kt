@@ -13,7 +13,7 @@ enum class GatedAction(val costTenths: Int, val label: String) {
 object CodeCoinPolicy {
     const val INITIAL_TENTHS: Int = 100         // 10.0 CodeCoins on first install
     const val REWARD_AD_TENTHS: Int = 20        // +2.0 CodeCoins per completed rewarded ad
-    const val AD_COOLDOWN_MS: Long = 10_000L    // light anti-spam pause, no daily cap
+    const val AD_COOLDOWN_MS: Long = 60_000L    // 60s cooldown between rewarded ads, no daily cap
     const val MAX_TENTHS: Int = 999_990         // 99999.0 ceiling
 
     private val NO_FILL_BACKOFF_MS = longArrayOf(10_000L, 20_000L, 40_000L)

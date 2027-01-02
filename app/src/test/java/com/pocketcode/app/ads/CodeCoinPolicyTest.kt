@@ -39,12 +39,12 @@ class CodeCoinPolicyTest {
     }
 
     @Test
-    fun `light 10s anti-spam cooldown expires cleanly with no daily ad cap`() {
+    fun `60s cooldown between ads expires cleanly with no daily ad cap`() {
         val t0 = 1_700_000_000_000L
         assertEquals(0L, CodeCoinPolicy.adCooldownRemainingSec(0L, t0))
-        assertEquals(10L, CodeCoinPolicy.adCooldownRemainingSec(t0, t0))
-        assertEquals(4L, CodeCoinPolicy.adCooldownRemainingSec(t0, t0 + 6_500L))
-        assertEquals(0L, CodeCoinPolicy.adCooldownRemainingSec(t0, t0 + 10_000L))
+        assertEquals(60L, CodeCoinPolicy.adCooldownRemainingSec(t0, t0))
+        assertEquals(25L, CodeCoinPolicy.adCooldownRemainingSec(t0, t0 + 35_500L))
+        assertEquals(0L, CodeCoinPolicy.adCooldownRemainingSec(t0, t0 + 60_000L))
     }
 
     @Test
