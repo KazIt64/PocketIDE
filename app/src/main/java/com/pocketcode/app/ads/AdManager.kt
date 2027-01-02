@@ -3,9 +3,11 @@ package com.pocketcode.app.ads
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 import com.pocketcode.app.BuildConfig
 import com.startapp.sdk.adsbase.Ad
 import com.startapp.sdk.adsbase.StartAppAd
@@ -19,8 +21,6 @@ import com.unity3d.mediation.LevelPlayConfiguration
 import com.unity3d.mediation.LevelPlayInitError
 import com.unity3d.mediation.LevelPlayInitListener
 import com.unity3d.mediation.LevelPlayInitRequest
-import com.unity3d.mediation.interstitial.LevelPlayInterstitialAd
-import com.unity3d.mediation.interstitial.LevelPlayInterstitialAdListener
 import com.unity3d.mediation.rewarded.LevelPlayReward
 import com.unity3d.mediation.rewarded.LevelPlayRewardedAd
 import com.unity3d.mediation.rewarded.LevelPlayRewardedAdListener
@@ -85,6 +85,64 @@ object CodeCoinPolicy {
     }
 }
 
+/**
+ * Per-device rewarded ad rate limiter: 60s cooldown between rewarded ads and
+ * at most 10 rewarded ads per rolling 24-hour window, persisted in SharedPreferences.
+ */
+object RewardedGate {
+    const val COOLDOWN_MS: Long = 60_000L
+    const val WINDOW_MS: Long = 24L * 60L * 60L * 1000L
+    const val MAX_PER_24H: Int = 10
+    internal const val PREFS_KEY_TIMESTAMPS = "rewarded_gate_timestamps"
+
+    sealed class CheckResult {
+        data object Allowed : CheckResult()
+
+        data class Cooldown(val remainingSeconds: Long) : CheckResult() {
+            val message: String get() = "Please wait $remainingSeconds seconds"
+        }
+
+        data object DailyLimit : CheckResult() {
+            val message: String get() = "Daily limit reached"
+        }
+    }
+
+    fun prune(timestamps: List<Long>, nowMs: Long): List<Long> =
+        timestamps.filter { ts -> ts <= nowMs && (nowMs - ts) < WINDOW_MS }.sorted()
+
+    fun check(timestamps: List<Long>, nowMs: Long): CheckResult {
+        val recent = prune(timestamps, nowMs)
+        if (recent.size >= MAX_PER_24H) return CheckResult.DailyLimit
+        val last = recent.lastOrNull()
+        if (last != null) {
+            val elapsed = nowMs - last
+            if (elapsed < COOLDOWN_MS) {
+                val remainingSec = ((COOLDOWN_MS - elapsed) + 999L) / 1000L
+                return CheckResult.Cooldown(remainingSec.coerceAtLeast(1L))
+            }
+        }
+        return CheckResult.Allowed
+    }
+
+    fun record(timestamps: List<Long>, nowMs: Long): List<Long> = prune(timestamps, nowMs) + nowMs
+
+    fun parseTimestamps(raw: String?): List<Long> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split(',').mapNotNull { it.trim().toLongOrNull() }
+    }
+
+    fun formatTimestamps(timestamps: List<Long>): String = timestamps.joinToString(",")
+
+    fun check(prefs: SharedPreferences, nowMs: Long = System.currentTimeMillis()): CheckResult =
+        check(parseTimestamps(prefs.getString(PREFS_KEY_TIMESTAMPS, null)), nowMs)
+
+    fun record(prefs: SharedPreferences, nowMs: Long = System.currentTimeMillis()) {
+        val current = parseTimestamps(prefs.getString(PREFS_KEY_TIMESTAMPS, null))
+        val updated = record(current, nowMs)
+        prefs.edit().putString(PREFS_KEY_TIMESTAMPS, formatTimestamps(updated)).apply()
+    }
+}
+
 enum class AdPassFeature(val title: String, val description: String) {
     SWING_EXPORT(
         title = "Export Swing Java code",
@@ -107,10 +165,12 @@ data class AdUiState(
     val interstitialReady: Boolean = false,
     val rewardedReady: Boolean = false,
     val loadingAd: Boolean = false,
+    val showingAd: Boolean = false,
     val promptFeature: AdPassFeature? = null,
     val promptError: String? = null,
 ) {
     val codeCoinsLabel: String get() = CodeCoinPolicy.format(codeCoinsTenths)
+    val adBusy: Boolean get() = loadingAd || showingAd
 }
 
 /**
@@ -122,15 +182,27 @@ data class AdUiState(
 class AdManager(private val appContext: Context) {
 
     private class ActiveLevelPlayShow(
-        val isRewarded: Boolean,
         val onReward: () -> Unit,
         val onAfterEarned: () -> Unit,
         val onDismissedWithoutReward: () -> Unit,
         val onUnavailable: (String) -> Unit,
     ) {
         val earned = AtomicBoolean(false)
-        val displayed = AtomicBoolean(false)
         val finished = AtomicBoolean(false)
+    }
+
+    private class OnDemandRequest(
+        val activity: Activity,
+        val onReward: () -> Unit,
+        val onAfterEarned: () -> Unit,
+        val onDismissedWithoutReward: () -> Unit,
+        val onUnavailable: (String) -> Unit,
+    ) {
+        @Volatile
+        var cancelled: Boolean = false
+        var retryAttempt: Int = 0
+        var pendingRetry: Runnable? = null
+        var attemptTimeout: Runnable? = null
     }
 
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -146,20 +218,34 @@ class AdManager(private val appContext: Context) {
     private var loadingInterstitial = false
 
     private var rewardedAd: StartAppAd? = null
-    private var rewardedAdIsVideo: Boolean = true
     private var loadingRewarded: Boolean = false
-    private val rewardedWaiters = mutableListOf<(StartAppAd?, Boolean, String?) -> Unit>()
+    private val rewardedWaiters = mutableListOf<(StartAppAd?, String?) -> Unit>()
     private val initWaiters = mutableListOf<(Boolean) -> Unit>()
 
     private var lpRewardedAd: LevelPlayRewardedAd? = null
-    private var lpInterstitialAd: LevelPlayInterstitialAd? = null
     private var loadingLevelPlay: Boolean = false
-    private val lpWaiters = mutableListOf<(Boolean, Boolean, String?) -> Unit>()
+    private val lpWaiters = mutableListOf<(Boolean, String?) -> Unit>()
     private val lpInitWaiters = mutableListOf<(Boolean) -> Unit>()
     private var activeLpShow: ActiveLevelPlayShow? = null
 
+    private var bgRetryAttempt: Int = 0
+    private var bgRetryRunnable: Runnable? = null
+    private var activeOnDemand: OnDemandRequest? = null
+
     private val _state = MutableStateFlow(buildInitialState())
     val state: StateFlow<AdUiState> = _state.asStateFlow()
+
+    private fun logAdFailure(network: String, code: Any?, msg: String?) {
+        val line = "network=$network code=${code ?: "none"} msg=${msg.orEmpty()}"
+        Log.w(TAG, line)
+        if (BuildConfig.DEBUG) {
+            val showToast = {
+                runCatching { Toast.makeText(appContext, line, Toast.LENGTH_LONG).show() }
+                Unit
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) showToast() else mainHandler.post { showToast() }
+        }
+    }
 
     private fun readCoinsTenths(): Int {
         if (!prefs.contains(KEY_CODE_COINS_TENTHS)) {
@@ -233,7 +319,7 @@ class AdManager(private val appContext: Context) {
                         }
 
                         override fun onInitFailed(error: LevelPlayInitError) {
-                            Log.w(TAG, "LevelPlay init failed (${error.errorCode}): ${error.errorMessage}")
+                            logAdFailure("levelplay", error.errorCode, error.errorMessage)
                             mainHandler.post {
                                 lpInitializing.set(false)
                                 flushLpInitWaiters(ready = false)
@@ -287,46 +373,40 @@ class AdManager(private val appContext: Context) {
                     Log.i(TAG, "LevelPlay rewarded loaded (${adInfo.adNetwork})")
                     mainHandler.post {
                         loadingLevelPlay = false
-                        _state.update { it.copy(rewardedReady = true, loadingAd = false) }
+                        bgRetryAttempt = 0
+                        cancelBgRetry()
+                        _state.update { it.copy(rewardedReady = true, loadingAd = activeOnDemand != null) }
                         val waiters = lpWaiters.toList()
                         lpWaiters.clear()
-                        waiters.forEach { it(true, true, null) }
+                        waiters.forEach { it(true, null) }
                     }
                 }
 
                 override fun onAdLoadFailed(error: LevelPlayAdError) {
+                    logAdFailure("levelplay", error.errorCode, error.errorMessage)
                     val reason = "${error.errorCode}: ${error.errorMessage}"
-                    Log.w(TAG, "LevelPlay rewarded load failed: $reason")
-                    mainHandler.post {
-                        // Fall back to LevelPlay interstitial ad unit when rewarded has no fill.
-                        val inter = lpInterstitialAd
-                        if (inter != null) {
-                            runCatching { inter.loadAd() }.onFailure { err ->
-                                finishLevelPlayLoadFailed(err.message ?: reason)
-                            }
-                        } else {
-                            finishLevelPlayLoadFailed(reason)
-                        }
-                    }
+                    mainHandler.post { finishLevelPlayLoadFailed(reason) }
                 }
 
-                override fun onAdDisplayed(adInfo: LevelPlayAdInfo) {
-                    activeLpShow?.displayed?.set(true)
-                }
+                override fun onAdDisplayed(adInfo: LevelPlayAdInfo) = Unit
 
                 override fun onAdRewarded(reward: LevelPlayReward, adInfo: LevelPlayAdInfo) {
                     val show = activeLpShow ?: return
                     if (show.earned.compareAndSet(false, true)) {
-                        mainHandler.post { show.onReward() }
+                        mainHandler.post {
+                            RewardedGate.record(prefs)
+                            show.onReward()
+                        }
                     }
                 }
 
                 override fun onAdDisplayFailed(error: LevelPlayAdError, adInfo: LevelPlayAdInfo) {
-                    Log.w(TAG, "LevelPlay rewarded display failed (${error.errorCode}): ${error.errorMessage}")
+                    logAdFailure("levelplay", error.errorCode, error.errorMessage)
                     mainHandler.post {
                         val show = activeLpShow
                         activeLpShow = null
-                        preloadRewarded()
+                        _state.update { it.copy(showingAd = false, rewardedReady = isAnyRewardedReady()) }
+                        preloadNextRewardedAfterFinish()
                         if (show != null && show.finished.compareAndSet(false, true)) {
                             show.onUnavailable("Couldn't show the ad right now.")
                         }
@@ -337,8 +417,10 @@ class AdManager(private val appContext: Context) {
                     mainHandler.post {
                         val show = activeLpShow
                         activeLpShow = null
-                        preloadRewarded()
+                        _state.update { it.copy(showingAd = false, rewardedReady = isAnyRewardedReady()) }
+                        preloadNextRewardedAfterFinish()
                         if (show != null && show.finished.compareAndSet(false, true)) {
+                            // Never pay on dismiss; only grant if onAdRewarded fired.
                             if (show.earned.get()) show.onAfterEarned() else show.onDismissedWithoutReward()
                         }
                     }
@@ -346,72 +428,28 @@ class AdManager(private val appContext: Context) {
             },
         )
         lpRewardedAd = rewarded
-
-        val interstitial = LevelPlayInterstitialAd(LEVELPLAY_INTERSTITIAL_AD_UNIT)
-        interstitial.setListener(
-            object : LevelPlayInterstitialAdListener {
-                override fun onAdLoaded(adInfo: LevelPlayAdInfo) {
-                    Log.i(TAG, "LevelPlay interstitial loaded (${adInfo.adNetwork})")
-                    mainHandler.post {
-                        loadingLevelPlay = false
-                        _state.update { it.copy(rewardedReady = true, loadingAd = false) }
-                        val waiters = lpWaiters.toList()
-                        lpWaiters.clear()
-                        waiters.forEach { it(false, true, null) }
-                    }
-                }
-
-                override fun onAdLoadFailed(error: LevelPlayAdError) {
-                    val reason = "${error.errorCode}: ${error.errorMessage}"
-                    Log.w(TAG, "LevelPlay interstitial load failed: $reason")
-                    mainHandler.post { finishLevelPlayLoadFailed(reason) }
-                }
-
-                override fun onAdDisplayed(adInfo: LevelPlayAdInfo) {
-                    activeLpShow?.displayed?.set(true)
-                }
-
-                override fun onAdDisplayFailed(error: LevelPlayAdError, adInfo: LevelPlayAdInfo) {
-                    Log.w(TAG, "LevelPlay interstitial display failed (${error.errorCode}): ${error.errorMessage}")
-                    mainHandler.post {
-                        val show = activeLpShow
-                        activeLpShow = null
-                        preloadRewarded()
-                        if (show != null && show.finished.compareAndSet(false, true)) {
-                            show.onUnavailable("Couldn't show the ad right now.")
-                        }
-                    }
-                }
-
-                override fun onAdClosed(adInfo: LevelPlayAdInfo) {
-                    mainHandler.post {
-                        val show = activeLpShow
-                        activeLpShow = null
-                        preloadRewarded()
-                        if (show != null && show.finished.compareAndSet(false, true)) {
-                            if (show.displayed.get() && show.earned.compareAndSet(false, true)) {
-                                show.onReward()
-                            }
-                            if (show.earned.get()) show.onAfterEarned() else show.onDismissedWithoutReward()
-                        }
-                    }
-                }
-            },
-        )
-        lpInterstitialAd = interstitial
     }
 
     private fun finishLevelPlayLoadFailed(reason: String?) {
         loadingLevelPlay = false
-        val anyReady = rewardedAd != null || isLevelPlayReady()
-        _state.update { it.copy(rewardedReady = anyReady, loadingAd = false) }
         val waiters = lpWaiters.toList()
         lpWaiters.clear()
-        waiters.forEach { it(false, false, reason) }
+        _state.update {
+            it.copy(
+                rewardedReady = isAnyRewardedReady(),
+                loadingAd = activeOnDemand != null,
+            )
+        }
+        if (waiters.isNotEmpty()) {
+            waiters.forEach { it(false, reason) }
+        } else if (activeOnDemand == null && isNoFillError(reason)) {
+            scheduleBgNoFillRetry()
+        }
     }
 
-    private fun isLevelPlayReady(): Boolean =
-        lpRewardedAd?.isAdReady() == true || lpInterstitialAd?.isAdReady() == true
+    private fun isLevelPlayReady(): Boolean = lpRewardedAd?.isAdReady() == true
+
+    private fun isAnyRewardedReady(): Boolean = rewardedAd != null || isLevelPlayReady()
 
     fun refreshPassState(): Boolean {
         val now = System.currentTimeMillis()
@@ -477,6 +515,7 @@ class AdManager(private val appContext: Context) {
                     }
 
                     override fun onFailedToReceiveAd(failed: Ad?) {
+                        logAdFailure("startio", null, failed?.errorMessage)
                         loadingInterstitial = false
                         interstitialAd = null
                         _state.update { it.copy(interstitialReady = false) }
@@ -488,14 +527,40 @@ class AdManager(private val appContext: Context) {
         }
     }
 
+    private fun cancelBgRetry() {
+        bgRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        bgRetryRunnable = null
+    }
+
+    private fun scheduleBgNoFillRetry() {
+        if (isAnyRewardedReady() || activeOnDemand != null) return
+        if (bgRetryAttempt >= NO_FILL_BACKOFF_MS.size) return
+        val delayMs = NO_FILL_BACKOFF_MS[bgRetryAttempt++]
+        cancelBgRetry()
+        val task = Runnable {
+            bgRetryRunnable = null
+            if (!isAnyRewardedReady() && activeOnDemand == null) {
+                preloadRewarded()
+            }
+        }
+        bgRetryRunnable = task
+        mainHandler.postDelayed(task, delayMs)
+    }
+
+    private fun preloadNextRewardedAfterFinish() {
+        bgRetryAttempt = 0
+        cancelBgRetry()
+        preloadRewarded()
+    }
+
     fun preloadRewarded(
         adContext: Context = appContext,
-        onResult: ((StartAppAd?, Boolean, String?) -> Unit)? = null,
+        onResult: ((StartAppAd?, String?) -> Unit)? = null,
     ) {
         val runOnMain: () -> Unit = {
             if (BuildConfig.STARTIO_APP_ID.isBlank()) {
                 if (onResult != null) {
-                    onResult(null, false, null)
+                    onResult(null, null)
                 } else {
                     preloadLevelPlay()
                 }
@@ -506,19 +571,17 @@ class AdManager(private val appContext: Context) {
                 initWaiters += { ready ->
                     if (ready) {
                         preloadRewarded(adContext, onResult)
+                    } else if (onResult != null) {
+                        onResult(null, null)
                     } else {
-                        if (onResult != null) {
-                            onResult(null, false, null)
-                        } else {
-                            preloadLevelPlay()
-                        }
+                        preloadLevelPlay()
                     }
                 }
                 initStartIo()
             } else {
                 val existing = rewardedAd
                 if (existing != null) {
-                    onResult?.invoke(existing, rewardedAdIsVideo, null)
+                    onResult?.invoke(existing, null)
                 } else {
                     if (onResult != null) {
                         rewardedWaiters += onResult
@@ -526,7 +589,7 @@ class AdManager(private val appContext: Context) {
                     }
                     if (!loadingRewarded) {
                         loadingRewarded = true
-                        loadRewardedFromChain(adContext, modeIndex = 0)
+                        loadStartIoRewarded(adContext)
                     }
                 }
             }
@@ -538,70 +601,74 @@ class AdManager(private val appContext: Context) {
         }
     }
 
-    private fun loadRewardedFromChain(adContext: Context, modeIndex: Int) {
-        val mode = REWARDED_FALLBACK_CHAIN[modeIndex]
+    private fun loadStartIoRewarded(adContext: Context) {
         runCatching {
             val ad = StartAppAd(adContext)
             ad.loadAd(
-                mode,
+                StartAppAd.AdMode.REWARDED_VIDEO,
                 object : AdEventListener {
                     override fun onReceiveAd(received: Ad) {
                         mainHandler.post {
                             loadingRewarded = false
                             rewardedAd = ad
-                            rewardedAdIsVideo = (mode == StartAppAd.AdMode.REWARDED_VIDEO)
-                            _state.update { it.copy(rewardedReady = true, loadingAd = false) }
+                            bgRetryAttempt = 0
+                            cancelBgRetry()
+                            _state.update {
+                                it.copy(rewardedReady = true, loadingAd = activeOnDemand != null)
+                            }
                             val waiters = rewardedWaiters.toList()
                             rewardedWaiters.clear()
-                            waiters.forEach { it(ad, rewardedAdIsVideo, null) }
+                            waiters.forEach { it(ad, null) }
                         }
                     }
 
                     override fun onFailedToReceiveAd(failed: Ad?) {
+                        logAdFailure("startio", null, failed?.errorMessage)
                         val reason = failed?.errorMessage
-                        Log.w(TAG, "loadAd($mode) failed: $reason")
                         mainHandler.post {
-                            val nextIndex = modeIndex + 1
-                            if (nextIndex < REWARDED_FALLBACK_CHAIN.size) {
-                                // Try the next Start.io demand pool (REWARDED_VIDEO -> VIDEO -> AUTOMATIC).
-                                loadRewardedFromChain(adContext, nextIndex)
-                                return@post
-                            }
                             loadingRewarded = false
                             rewardedAd = null
                             val waiters = rewardedWaiters.toList()
                             rewardedWaiters.clear()
                             if (waiters.isEmpty()) {
-                                _state.update { it.copy(rewardedReady = isLevelPlayReady(), loadingAd = false) }
-                                // Pre-warm LevelPlay in the background so the next Watch Ad tap opens instantly.
-                                preloadLevelPlay()
+                                _state.update {
+                                    it.copy(
+                                        rewardedReady = isLevelPlayReady(),
+                                        loadingAd = activeOnDemand != null,
+                                    )
+                                }
+                                if (BuildConfig.LEVELPLAY_APP_KEY.isNotBlank()) {
+                                    preloadLevelPlay()
+                                } else if (isNoFillError(reason)) {
+                                    scheduleBgNoFillRetry()
+                                }
                             } else {
-                                waiters.forEach { it(null, false, reason) }
+                                waiters.forEach { it(null, reason) }
                             }
                         }
                     }
                 },
             )
         }.onFailure { err ->
-            Log.w(TAG, "loadAd($mode) threw", err)
+            Log.w(TAG, "loadAd(REWARDED_VIDEO) threw", err)
             mainHandler.post {
                 loadingRewarded = false
                 val waiters = rewardedWaiters.toList()
                 rewardedWaiters.clear()
                 if (waiters.isEmpty()) {
-                    _state.update { it.copy(loadingAd = false) }
+                    _state.update { it.copy(loadingAd = activeOnDemand != null) }
                     preloadLevelPlay()
                 } else {
-                    waiters.forEach { it(null, false, err.message) }
+                    waiters.forEach { it(null, err.message) }
                 }
             }
         }
     }
 
-    private fun preloadLevelPlay(onResult: ((Boolean, Boolean, String?) -> Unit)? = null) {
+    private fun preloadLevelPlay(onResult: ((Boolean, String?) -> Unit)? = null) {
         val runOnMain: () -> Unit = {
             if (BuildConfig.LEVELPLAY_APP_KEY.isBlank()) {
-                onResult?.invoke(false, false, null)
+                onResult?.invoke(false, null)
             } else if (!lpReady.get()) {
                 if (onResult != null) {
                     _state.update { it.copy(loadingAd = true) }
@@ -610,15 +677,13 @@ class AdManager(private val appContext: Context) {
                     if (ready) {
                         preloadLevelPlay(onResult)
                     } else if (onResult != null) {
-                        _state.update { it.copy(loadingAd = false) }
-                        onResult(false, false, null)
+                        _state.update { it.copy(loadingAd = activeOnDemand != null) }
+                        onResult(false, null)
                     }
                 }
                 initLevelPlay()
             } else if (lpRewardedAd?.isAdReady() == true) {
-                onResult?.invoke(true, true, null)
-            } else if (lpInterstitialAd?.isAdReady() == true) {
-                onResult?.invoke(false, true, null)
+                onResult?.invoke(true, null)
             } else {
                 if (onResult != null) {
                     lpWaiters += onResult
@@ -677,6 +742,7 @@ class AdManager(private val appContext: Context) {
                         override fun adClicked(clicked: Ad) = Unit
 
                         override fun adNotDisplayed(notDisplayed: Ad) {
+                            logAdFailure("startio", null, notDisplayed.errorMessage)
                             preloadInterstitial()
                             proceedOnce()
                         }
@@ -727,6 +793,16 @@ class AdManager(private val appContext: Context) {
         )
     }
 
+    private fun cancelActiveOnDemand() {
+        val req = activeOnDemand ?: return
+        req.cancelled = true
+        req.pendingRetry?.let { mainHandler.removeCallbacks(it) }
+        req.pendingRetry = null
+        req.attemptTimeout?.let { mainHandler.removeCallbacks(it) }
+        req.attemptTimeout = null
+        activeOnDemand = null
+    }
+
     private fun showRewardedVideo(
         activity: Activity?,
         onReward: () -> Unit,
@@ -739,78 +815,153 @@ class AdManager(private val appContext: Context) {
             return
         }
         mainHandler.post {
+            if (_state.value.adBusy) return@post
+            when (val gate = RewardedGate.check(prefs)) {
+                is RewardedGate.CheckResult.Cooldown -> {
+                    onUnavailable(gate.message)
+                    return@post
+                }
+                is RewardedGate.CheckResult.DailyLimit -> {
+                    onUnavailable(gate.message)
+                    return@post
+                }
+                RewardedGate.CheckResult.Allowed -> Unit
+            }
             if (BuildConfig.STARTIO_APP_ID.isBlank() && BuildConfig.LEVELPLAY_APP_KEY.isBlank()) {
                 onUnavailable("Ads are unavailable in this build.")
                 return@post
             }
             val cachedStartIo = rewardedAd
             if (cachedStartIo != null) {
-                presentRewarded(cachedStartIo, rewardedAdIsVideo, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
+                presentRewarded(cachedStartIo, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
                 return@post
             }
             if (lpRewardedAd?.isAdReady() == true) {
-                presentLevelPlayAd(activity, isRewarded = true, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
+                presentLevelPlayAd(activity, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
                 return@post
             }
-            if (lpInterstitialAd?.isAdReady() == true) {
-                presentLevelPlayAd(activity, isRewarded = false, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
-                return@post
+            cancelBgRetry()
+            cancelActiveOnDemand()
+            val req = OnDemandRequest(activity, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
+            activeOnDemand = req
+            _state.update { it.copy(loadingAd = true, promptError = null, coinPromptError = null) }
+            runOnDemandAttempt(req)
+        }
+    }
+
+    private fun runOnDemandAttempt(req: OnDemandRequest) {
+        if (req.cancelled || activeOnDemand !== req) return
+        if (req.activity.isFinishing) {
+            finishOnDemandFailure(req, "No active window to show an ad right now.")
+            return
+        }
+        val settled = AtomicBoolean(false)
+        val timeout = Runnable {
+            if (req.cancelled || activeOnDemand !== req) return@Runnable
+            if (settled.compareAndSet(false, true)) {
+                loadingRewarded = false
+                loadingLevelPlay = false
+                rewardedWaiters.clear()
+                lpWaiters.clear()
+                finishOnDemandFailure(
+                    req,
+                    "Ad timed out while loading. Check your connection or Private DNS/ad blocker and try again.",
+                )
             }
-            val settled = AtomicBoolean(false)
-            val timeout = Runnable {
+        }
+        req.attemptTimeout = timeout
+        mainHandler.postDelayed(timeout, ON_DEMAND_TIMEOUT_MS)
+
+        // Waterfall: Start.io Rewarded Video first, then Unity LevelPlay Rewarded (AdMob/Moloco/etc.).
+        preloadRewarded(adContext = req.activity) { loaded, startIoReason ->
+            if (req.cancelled || activeOnDemand !== req || settled.get()) return@preloadRewarded
+            if (loaded != null && !req.activity.isFinishing) {
                 if (settled.compareAndSet(false, true)) {
-                    loadingRewarded = false
-                    loadingLevelPlay = false
-                    rewardedWaiters.clear()
-                    lpWaiters.clear()
-                    _state.update { it.copy(loadingAd = false) }
-                    onUnavailable("Ad timed out while loading. Check your connection or Private DNS/ad blocker and try again.")
+                    clearOnDemandAttempt(req)
+                    presentRewarded(
+                        loaded,
+                        req.onReward,
+                        req.onAfterEarned,
+                        req.onDismissedWithoutReward,
+                        req.onUnavailable,
+                    )
                 }
+                return@preloadRewarded
             }
-            mainHandler.postDelayed(timeout, ON_DEMAND_TIMEOUT_MS)
-            // Waterfall: try Start.io first, then automatically fall back to Unity LevelPlay on no-fill.
-            preloadRewarded(adContext = activity) { loaded, isVideo, startIoReason ->
-                if (settled.get()) return@preloadRewarded
-                if (loaded != null && !activity.isFinishing) {
-                    mainHandler.removeCallbacks(timeout)
-                    if (settled.compareAndSet(false, true)) {
-                        presentRewarded(loaded, isVideo, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
-                    }
-                    return@preloadRewarded
+            if (BuildConfig.LEVELPLAY_APP_KEY.isBlank()) {
+                if (settled.compareAndSet(false, true)) {
+                    req.attemptTimeout?.let { mainHandler.removeCallbacks(it) }
+                    req.attemptTimeout = null
+                    handleOnDemandNoFillOrError(req, startIoReason)
                 }
-                if (BuildConfig.LEVELPLAY_APP_KEY.isBlank()) {
-                    mainHandler.removeCallbacks(timeout)
-                    if (settled.compareAndSet(false, true)) {
-                        _state.update { it.copy(loadingAd = false) }
-                        onUnavailable(formatLoadError(startIoReason))
-                    }
-                    return@preloadRewarded
-                }
-                preloadLevelPlay { isRewarded, lpLoaded, lpReason ->
-                    mainHandler.removeCallbacks(timeout)
-                    if (!settled.compareAndSet(false, true)) return@preloadLevelPlay
-                    if (lpLoaded && !activity.isFinishing) {
-                        presentLevelPlayAd(activity, isRewarded, onReward, onAfterEarned, onDismissedWithoutReward, onUnavailable)
-                    } else {
-                        _state.update { it.copy(loadingAd = false) }
-                        onUnavailable(formatLoadError(lpReason ?: startIoReason))
-                    }
+                return@preloadRewarded
+            }
+            preloadLevelPlay { lpLoaded, lpReason ->
+                if (req.cancelled || activeOnDemand !== req || settled.get()) return@preloadLevelPlay
+                if (!settled.compareAndSet(false, true)) return@preloadLevelPlay
+                req.attemptTimeout?.let { mainHandler.removeCallbacks(it) }
+                req.attemptTimeout = null
+                if (lpLoaded && !req.activity.isFinishing) {
+                    clearOnDemandAttempt(req)
+                    presentLevelPlayAd(
+                        req.activity,
+                        req.onReward,
+                        req.onAfterEarned,
+                        req.onDismissedWithoutReward,
+                        req.onUnavailable,
+                    )
+                } else {
+                    val noFill = isNoFillError(lpReason) || isNoFillError(startIoReason)
+                    handleOnDemandNoFillOrError(req, lpReason ?: startIoReason, forceNoFill = noFill)
                 }
             }
         }
     }
 
+    private fun handleOnDemandNoFillOrError(
+        req: OnDemandRequest,
+        reason: String?,
+        forceNoFill: Boolean = false,
+    ) {
+        if (req.cancelled || activeOnDemand !== req) return
+        val noFill = forceNoFill || isNoFillError(reason)
+        if (noFill && req.retryAttempt < NO_FILL_BACKOFF_MS.size) {
+            val delayMs = NO_FILL_BACKOFF_MS[req.retryAttempt++]
+            val retryTask = Runnable {
+                req.pendingRetry = null
+                runOnDemandAttempt(req)
+            }
+            req.pendingRetry = retryTask
+            mainHandler.postDelayed(retryTask, delayMs)
+            return
+        }
+        val msg = if (noFill) NO_ADS_RETRY_EXHAUSTED_MSG else formatLoadError(reason)
+        finishOnDemandFailure(req, msg)
+    }
+
+    private fun clearOnDemandAttempt(req: OnDemandRequest) {
+        req.attemptTimeout?.let { mainHandler.removeCallbacks(it) }
+        req.attemptTimeout = null
+        req.pendingRetry?.let { mainHandler.removeCallbacks(it) }
+        req.pendingRetry = null
+        if (activeOnDemand === req) activeOnDemand = null
+    }
+
+    private fun finishOnDemandFailure(req: OnDemandRequest, message: String) {
+        clearOnDemandAttempt(req)
+        _state.update { it.copy(loadingAd = false, rewardedReady = isAnyRewardedReady()) }
+        req.onUnavailable(message)
+    }
+
     private fun presentLevelPlayAd(
         activity: Activity,
-        isRewarded: Boolean,
         onReward: () -> Unit,
         onAfterEarned: () -> Unit,
         onDismissedWithoutReward: () -> Unit,
         onUnavailable: (String) -> Unit,
     ) {
-        _state.update { it.copy(rewardedReady = rewardedAd != null, loadingAd = false) }
+        _state.update { it.copy(rewardedReady = rewardedAd != null, loadingAd = false, showingAd = true) }
         val show = ActiveLevelPlayShow(
-            isRewarded = isRewarded,
             onReward = onReward,
             onAfterEarned = onAfterEarned,
             onDismissedWithoutReward = onDismissedWithoutReward,
@@ -819,20 +970,15 @@ class AdManager(private val appContext: Context) {
         activeLpShow = show
         mainHandler.post {
             val result = runCatching {
-                if (isRewarded) {
-                    val ad = lpRewardedAd ?: error("LevelPlay rewarded ad missing")
-                    if (!ad.isAdReady()) error("LevelPlay rewarded ad not ready")
-                    ad.showAd(activity)
-                } else {
-                    val ad = lpInterstitialAd ?: error("LevelPlay interstitial ad missing")
-                    if (!ad.isAdReady()) error("LevelPlay interstitial ad not ready")
-                    ad.showAd(activity)
-                }
+                val ad = lpRewardedAd ?: error("LevelPlay rewarded ad missing")
+                if (!ad.isAdReady()) error("LevelPlay rewarded ad not ready")
+                ad.showAd(activity)
             }
             result.onFailure { err ->
-                Log.w(TAG, "LevelPlay show(isRewarded=$isRewarded) threw", err)
+                Log.w(TAG, "LevelPlay rewarded show threw", err)
                 activeLpShow = null
-                preloadRewarded()
+                _state.update { it.copy(showingAd = false, rewardedReady = isAnyRewardedReady()) }
+                preloadNextRewardedAfterFinish()
                 if (show.finished.compareAndSet(false, true)) {
                     onUnavailable("Couldn't show the ad right now.")
                 }
@@ -842,21 +988,20 @@ class AdManager(private val appContext: Context) {
 
     private fun presentRewarded(
         ad: StartAppAd,
-        isRewardedVideo: Boolean,
         onReward: () -> Unit,
         onAfterEarned: () -> Unit,
         onDismissedWithoutReward: () -> Unit,
         onUnavailable: (String) -> Unit,
     ) {
         rewardedAd = null
-        _state.update { it.copy(rewardedReady = false, loadingAd = false) }
+        _state.update { it.copy(rewardedReady = isLevelPlayReady(), loadingAd = false, showingAd = true) }
         val earned = AtomicBoolean(false)
-        val displayed = AtomicBoolean(false)
         val finished = AtomicBoolean(false)
         mainHandler.post {
-            if (isRewardedVideo) {
-                ad.setVideoListener {
-                    if (earned.compareAndSet(false, true)) {
+            ad.setVideoListener {
+                if (earned.compareAndSet(false, true)) {
+                    mainHandler.post {
+                        RewardedGate.record(prefs)
                         onReward()
                     }
                 }
@@ -865,31 +1010,33 @@ class AdManager(private val appContext: Context) {
                 ad.showAd(
                     object : AdDisplayListener {
                         override fun adHidden(hidden: Ad) {
-                            preloadRewarded()
-                            if (!finished.compareAndSet(false, true)) return
-                            if (!isRewardedVideo && displayed.get() && earned.compareAndSet(false, true)) {
-                                onReward()
+                            mainHandler.post {
+                                _state.update { it.copy(showingAd = false, rewardedReady = isAnyRewardedReady()) }
+                                preloadNextRewardedAfterFinish()
+                                if (!finished.compareAndSet(false, true)) return@post
+                                // Never pay on dismiss; only grant if setVideoListener fired.
+                                if (earned.get()) onAfterEarned() else onDismissedWithoutReward()
                             }
-                            if (earned.get()) onAfterEarned() else onDismissedWithoutReward()
                         }
 
-                        override fun adDisplayed(displayedAd: Ad) {
-                            displayed.set(true)
-                        }
-
+                        override fun adDisplayed(displayedAd: Ad) = Unit
                         override fun adClicked(clicked: Ad) = Unit
 
                         override fun adNotDisplayed(notDisplayed: Ad) {
-                            Log.w(TAG, "adNotDisplayed: ${notDisplayed.errorMessage}")
-                            preloadRewarded()
-                            if (!finished.compareAndSet(false, true)) return
-                            onUnavailable("Couldn't show the ad right now.")
+                            logAdFailure("startio", null, notDisplayed.errorMessage)
+                            mainHandler.post {
+                                _state.update { it.copy(showingAd = false, rewardedReady = isAnyRewardedReady()) }
+                                preloadNextRewardedAfterFinish()
+                                if (!finished.compareAndSet(false, true)) return@post
+                                onUnavailable("Couldn't show the ad right now.")
+                            }
                         }
                     },
                 )
             }.getOrDefault(false)
             if (!shown) {
-                preloadRewarded()
+                _state.update { it.copy(showingAd = false, rewardedReady = isAnyRewardedReady()) }
+                preloadNextRewardedAfterFinish()
                 if (finished.compareAndSet(false, true)) {
                     onUnavailable("Couldn't show the ad right now.")
                 }
@@ -913,7 +1060,9 @@ class AdManager(private val appContext: Context) {
     }
 
     fun openPassPrompt(feature: AdPassFeature) {
-        preloadRewarded()
+        if (!isAnyRewardedReady() && bgRetryRunnable == null && bgRetryAttempt == 0) {
+            preloadRewarded()
+        }
         _state.update { it.copy(promptFeature = feature, promptError = null) }
     }
 
@@ -922,11 +1071,14 @@ class AdManager(private val appContext: Context) {
     }
 
     fun dismissPassPrompt() {
+        cancelActiveOnDemand()
         _state.update { it.copy(promptFeature = null, promptError = null, loadingAd = false) }
     }
 
     fun openCoinPrompt(requiredTenths: Int = 0) {
-        preloadRewarded()
+        if (!isAnyRewardedReady() && bgRetryRunnable == null && bgRetryAttempt == 0) {
+            preloadRewarded()
+        }
         _state.update {
             it.copy(
                 coinPromptOpen = true,
@@ -941,6 +1093,7 @@ class AdManager(private val appContext: Context) {
     }
 
     fun dismissCoinPrompt() {
+        cancelActiveOnDemand()
         _state.update {
             it.copy(
                 coinPromptOpen = false,
@@ -959,24 +1112,25 @@ class AdManager(private val appContext: Context) {
         private const val INIT_CALLBACK_FALLBACK_MS = 1_500L
         private const val ON_DEMAND_TIMEOUT_MS = 20_000L
         private const val LEVELPLAY_REWARDED_AD_UNIT = "jw1lk68gw93qtmmj"
-        private const val LEVELPLAY_INTERSTITIAL_AD_UNIT = "pwsbi9bvqajh49dq"
-        private val REWARDED_FALLBACK_CHAIN = listOf(
-            StartAppAd.AdMode.REWARDED_VIDEO,
-            StartAppAd.AdMode.VIDEO,
-            StartAppAd.AdMode.AUTOMATIC,
-        )
+        private val NO_FILL_BACKOFF_MS = longArrayOf(15_000L, 30_000L, 60_000L)
+        const val NO_ADS_RETRY_EXHAUSTED_MSG = "No ads available, try again in a few minutes"
+
+        internal fun isNoFillError(reason: String?): Boolean {
+            val clean = reason?.trim().orEmpty()
+            return clean.contains("status 204", ignoreCase = true) ||
+                (clean.contains("204", ignoreCase = true) && clean.contains("startapp", ignoreCase = true)) ||
+                clean.contains("Empty Response", ignoreCase = true) ||
+                clean.contains("NO_FILL", ignoreCase = true) ||
+                clean.contains("No fill", ignoreCase = true) ||
+                clean.contains("509", ignoreCase = true) ||
+                clean.contains("1058", ignoreCase = true)
+        }
 
         /** Maps raw Start.io / LevelPlay error strings into user-friendly copy without exposing internal URLs. */
         fun formatLoadError(reason: String?): String {
             val clean = reason?.trim().orEmpty()
             return when {
-                clean.contains("status 204", ignoreCase = true) ||
-                    (clean.contains("204", ignoreCase = true) && clean.contains("startapp", ignoreCase = true)) ||
-                    clean.contains("Empty Response", ignoreCase = true) ||
-                    clean.contains("NO_FILL", ignoreCase = true) ||
-                    clean.contains("No fill", ignoreCase = true) ||
-                    clean.contains("509", ignoreCase = true) ->
-                    "No ads available right now. Please try again in a minute."
+                isNoFillError(clean) -> NO_ADS_RETRY_EXHAUSTED_MSG
                 clean.contains("UnknownHost", ignoreCase = true) ||
                     clean.contains("ConnectException", ignoreCase = true) ||
                     clean.contains("SocketTimeout", ignoreCase = true) ||

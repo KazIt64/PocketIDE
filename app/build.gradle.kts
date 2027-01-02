@@ -24,6 +24,8 @@ val releaseStoreFile = (keystoreProperties.getProperty("storeFile")
 val startioDebugAppId = "205489527"
 val releaseStartioAppId = System.getenv("STARTIO_APP_ID")?.takeIf { it.isNotBlank() } ?: ""
 val releaseLevelPlayAppKey = System.getenv("LEVELPLAY_APP_KEY")?.takeIf { it.isNotBlank() } ?: ""
+val admobSampleAppId = "ca-app-pub-3940256099942544~3347511713"
+val admobAppId = System.getenv("ADMOB_APP_ID")?.takeIf { it.isNotBlank() } ?: admobSampleAppId
 
 android {
     namespace = "com.pocketcode.app"
@@ -37,6 +39,7 @@ android {
         versionName = "2.0.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["admobAppId"] = admobAppId
 
         ndk {
             // Support all active Android ABIs (64-bit + 32-bit). Chaquopy 17 requires Python 3.11 for 32-bit ABIs.
@@ -152,9 +155,11 @@ dependencies {
         exclude(group = "com.github.termux.termux-app", module = "terminal-emulator")
     }                                                     // Apache-2.0
 
-    // Ad waterfall: Start.io primary + Unity LevelPlay (ironSource Ads) fallback.
+    // Ad waterfall: Start.io primary + Unity LevelPlay (ironSource Ads) fallback with AdMob & Moloco adapters.
     implementation("com.startapp:inapp-sdk:5.2.6")
     implementation("com.unity3d.ads-mediation:mediation-sdk:9.8.0")
+    implementation("com.unity3d.ads-mediation:admob-adapter:5.21.0")
+    implementation("com.unity3d.ads-mediation:moloco-adapter:5.23.0")
     implementation("com.google.android.gms:play-services-appset:16.0.0")
     implementation("com.google.android.gms:play-services-ads-identifier:18.1.0")
     implementation("com.google.android.gms:play-services-basement:18.1.0")

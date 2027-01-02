@@ -689,6 +689,8 @@ fun AdPassDialog(vm: MainViewModel, state: MainUiState) {
     val colors = LocalPocketColors.current
     val context = LocalContext.current
     val loading = state.ads.loadingAd
+    val showing = state.ads.showingAd
+    val busy = state.ads.adBusy
     val error = state.ads.promptError
     OverlayFrame(
         title = feature.title,
@@ -754,9 +756,13 @@ fun AdPassDialog(vm: MainViewModel, state: MainUiState) {
                     )
                 }
                 PocketButton(
-                    text = if (loading) "Loading…" else "Watch ad (24h)",
+                    text = when {
+                        showing -> "Showing…"
+                        loading -> "Loading…"
+                        else -> "Watch ad (24h)"
+                    },
                     onClick = { vm.watchAdForPass(context.findActivity()) },
-                    enabled = !loading,
+                    enabled = !busy,
                     primary = true,
                     height = 42.dp,
                     leadingIcon = PocketIcons.Play,
@@ -774,6 +780,8 @@ fun CodeCoinsDialog(vm: MainViewModel, state: MainUiState) {
     val context = LocalContext.current
     val ads = state.ads
     val loading = ads.loadingAd
+    val showing = ads.showingAd
+    val busy = ads.adBusy
     val error = ads.coinPromptError
     val requiredTenths = ads.coinPromptRequiredTenths
     val needsCoins = requiredTenths > 0
@@ -867,9 +875,13 @@ fun CodeCoinsDialog(vm: MainViewModel, state: MainUiState) {
                 )
                 Spacer(Modifier.weight(1f))
                 PocketButton(
-                    text = if (loading) "Loading…" else "Watch ad (+2.0)",
+                    text = when {
+                        showing -> "Showing…"
+                        loading -> "Loading…"
+                        else -> "Watch ad (+2.0)"
+                    },
                     onClick = { vm.watchAdForCodeCoins(context.findActivity()) },
-                    enabled = !loading,
+                    enabled = !busy,
                     primary = true,
                     height = 42.dp,
                     leadingIcon = PocketIcons.Play,
